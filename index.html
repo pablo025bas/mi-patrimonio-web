@@ -687,7 +687,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='63a8fc12';
+const VERSION='297e1f16';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -2156,7 +2156,7 @@ function parseCSV(txt){
 }
 async function cargarXLSX(){
   if(window.XLSX) return;
-  await new Promise((res,rej)=>{ const s=document.createElement('script'); s.src='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload=res; s.onerror=()=>rej(new Error('No se pudo cargar el lector de Excel (hace falta internet). También puedes exportar el extracto en CSV.')); document.head.appendChild(s); });
+  await new Promise((res,rej)=>{ const s=document.createElement('script'); s.src='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.integrity='sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw'; s.crossOrigin='anonymous'; s.onload=res; s.onerror=()=>rej(new Error('No se pudo cargar el lector de Excel (hace falta internet). También puedes exportar el extracto en CSV.')); document.head.appendChild(s); });
 }
 async function leerExtracto(file){
   if(/\.(xlsx|xls|xlsm)$/i.test(file.name)){
@@ -3478,10 +3478,10 @@ function logo(ent){
 const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 async function cargarPDFJS(){
   if(window.pdfjsLib && window.pdfjsWorker) return;
-  const load=src=>new Promise((res,rej)=>{ const s=document.createElement('script'); s.src=src; s.onload=res; s.onerror=()=>rej(new Error('No se pudo cargar el lector de PDF (hace falta internet la primera vez que lo usas en esta sesión).')); document.head.appendChild(s); });
-  await load(PDFJS+'pdf.min.js');
+  const load=(src,sri)=>new Promise((res,rej)=>{ const s=document.createElement('script'); s.src=src; s.integrity=sri; s.crossOrigin='anonymous'; s.onload=res; s.onerror=()=>rej(new Error('No se pudo cargar el lector de PDF (hace falta internet la primera vez que lo usas en esta sesión).')); document.head.appendChild(s); });
+  await load(PDFJS+'pdf.min.js','sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e');
   // El «worker» se carga en la propia página: así funciona también abriendo la app como archivo local
-  await load(PDFJS+'pdf.worker.min.js');
+  await load(PDFJS+'pdf.worker.min.js','sha384-SnzOobpRMLXZ52iJvZm/C0fYw0OQemTXzTjIsdsfMcrCtCEe9qgzxTd3RSklO5x2');
   pdfjsLib.GlobalWorkerOptions.workerSrc=PDFJS+'pdf.worker.min.js';
 }
 async function lineasPDF(file){
