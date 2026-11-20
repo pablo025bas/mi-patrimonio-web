@@ -687,7 +687,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='b3429f02';
+const VERSION='674e6987';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -2332,7 +2332,7 @@ const sumDias=(f,n)=>{ const d=toDate(f); d.setDate(d.getDate()+n); return isoDe
 const diasEntre=(a,b)=>Math.round((toDate(b)-toDate(a))/864e5);
 const diasDelMes=m=>new Date(+m.slice(0,4),+m.slice(5,7),0).getDate();
 const fmtCorta=f=>`${+f.slice(8,10)} ${MESES[+f.slice(5,7)-1]}`;
-function cicloCfg(){ const c=D.ajustes.ciclo||{}; return {modo:c.modo==='natural'?'natural':'nomina', dia:Math.min(31,Math.max(1,Math.round(+c.dia)||27)), texto:String(c.texto||'').trim(), min:+c.min>0?+c.min:0}; }
+function cicloCfg(){ const c=D.ajustes.ciclo||{}; return {modo:c.modo==='natural'?'natural':'nomina', dia:Math.min(31,Math.max(1,Math.round(+c.dia)||27)), texto:String(c.texto||'').trim(), banco:String(c.banco||'').trim(), min:+c.min>0?+c.min:0}; }
 let _cic={k:null};
 function cicloCache(){
   const k=D.gastos.length+'|'+(D.actualizado||'')+'|'+JSON.stringify(D.ajustes.ciclo||{});
@@ -2347,6 +2347,7 @@ function cicloCache(){
 }
 function esNomina(g,cfg,umbral){
   if(!(g.importe>0) || tipoG(g)!=='ingreso' || esBizum(g)) return false;
+  if(cfg.banco && !norm(g.origen||'').includes(norm(cfg.banco))) return false;   // la nómina solo entra por este banco
   const t=norm(g.concepto+' '+(g.bancoConcepto||''));
   if(cfg.texto) return t.includes(norm(cfg.texto)) && (!cfg.min || g.importe>=cfg.min);
   if(/ (nomina|salario|payroll|haberes) /.test(t)) return !cfg.min || g.importe>=cfg.min;
@@ -2708,6 +2709,7 @@ function renderCiclo(){
       <label class="field">El mes de gastos va<select id="ciModo"><option value="nomina" ${c.modo==='nomina'?'selected':''}>De nómina a nómina</option><option value="natural" ${c.modo==='natural'?'selected':''}>Del día 1 a fin de mes</option></select></label>
       <label class="field">Día habitual de cobro<input id="ciDia" inputmode="numeric" value="${c.dia}" style="width:70px;text-align:right"></label>
       <label class="field" style="flex:1;min-width:200px">La nómina se reconoce por el texto<input id="ciTxt" value="${esc(c.texto)}" placeholder="automático (o el nombre de tu empresa)"></label>
+      <label class="field">Solo del banco<input id="ciBanco" value="${esc(c.banco)}" placeholder="cualquiera" style="width:120px"></label>
       <label class="field">Importe mínimo<input id="ciMin" inputmode="decimal" value="${c.min?nf2.format(c.min):''}" placeholder="${isFinite(C.umbral)?'auto: '+eur.format(C.umbral):'auto'}" style="width:120px;text-align:right"></label>
     </div>
     <div style="font-size:13px;margin-top:6px">${ult.length?`<b>Últimas nóminas reconocidas</b><div class="catdet"><div class="lst">${ult.map(g=>`<div class="it"><span class="num muted">${fmtFecha(g.fecha)}</span><span title="${esc(g.concepto)}">${esc(g.concepto)}</span><b class="num">${eur2.format(g.importe)}</b></div>`).join('')}</div></div>`
@@ -2715,11 +2717,11 @@ function renderCiclo(){
     <h2 style="margin-top:18px">Aviso en el móvil cuando cobres</h2>
     <div id="ciPush" style="font-size:13.5px"></div>`;
   const guardar=async()=>{
-    const n={modo:$('#ciModo').value,dia:Math.min(31,Math.max(1,Math.round(numIn($('#ciDia').value,27)))),texto:$('#ciTxt').value.trim(),min:Math.max(0,numIn($('#ciMin').value,0))};
+    const n={modo:$('#ciModo').value,dia:Math.min(31,Math.max(1,Math.round(numIn($('#ciDia').value,27)))),texto:$('#ciTxt').value.trim(),banco:$('#ciBanco').value.trim(),min:Math.max(0,numIn($('#ciMin').value,0))};
     D.ajustes.ciclo=n; gMes=null; await save(); renderGastos(); avSincronizarPistas(true);
     toast(n.modo==='natural'?'El mes de gastos va del día 1 a fin de mes':`Mes de nómina a nómina: ${rangoPer(kHoy())}`);
   };
-  ['#ciModo','#ciDia','#ciTxt','#ciMin'].forEach(s=>$(s).onchange=guardar);
+  ['#ciModo','#ciDia','#ciTxt','#ciBanco','#ciMin'].forEach(s=>$(s).onchange=guardar);
   renderPush();
 }
 const AV_DISP='avisos-dispositivos.json', AV_SRV='avisos-servidor.json';
@@ -2732,7 +2734,7 @@ const odRutaHermano=n=>od.ruta.split('/').slice(0,-1).concat(n).join('/');
 let pushSrv=null, pushSrvLeido=false;
 async function pushCargarSrv(){ if(!od) return null; try{ const r=await odLeerHermano(AV_SRV); pushSrv=r?JSON.parse(r.texto):null; }catch(e){ pushSrv=null; } pushSrvLeido=true; return pushSrv; }
 // Lo que el PC necesita para reconocer tu nómina (sin datos de tus movimientos): texto, importe mínimo y día habitual
-function pistasNomina(){ const c=cicloCfg(), C=cicloCache(); return {texto:c.texto,min:c.min,minAuto:isFinite(C.umbral)?Math.round(C.umbral):0,dia:c.dia}; }
+function pistasNomina(){ const c=cicloCfg(), C=cicloCache(); return {texto:c.texto,banco:c.banco,min:c.min,minAuto:isFinite(C.umbral)?Math.round(C.umbral):0,dia:c.dia}; }
 // Lee, cambia y guarda avisos-dispositivos.json junto a datos.json (si otro dispositivo lo cambió a la vez, se repite)
 async function avActualizar(fn){
   for(let i=0;i<3;i++){
