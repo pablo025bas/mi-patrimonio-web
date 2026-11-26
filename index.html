@@ -558,6 +558,7 @@ nav .ti{display:none}nav .s{display:none}
       </details>
       <div class="grid two" style="margin-bottom:14px"><div class="card" id="oReparto"></div><div class="card" id="oColchon"></div></div>
       <div class="card" id="oPend"></div>
+      <div class="card" id="oVales" style="margin-top:14px"></div>
     </section>
 
     <!-- PREVISIÓN -->
@@ -687,7 +688,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='674e6987';
+const VERSION='88d043c7';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -827,7 +828,7 @@ async function copiaAuto(txt,etiqueta){
 function fusionarDatos(a,b){
   const aNuevo=(a.actualizado||'')>=(b.actualizado||''), base=aNuevo?a:b, otro=aNuevo?b:a;
   const out=JSON.parse(JSON.stringify(base)), cp=x=>JSON.parse(JSON.stringify(x));
-  for(const k of ['cuentas','registros','gastos','categorias','pendientes','importaciones','inversiones']){
+  for(const k of ['cuentas','registros','gastos','categorias','pendientes','vales','importaciones','inversiones']){
     if(!Array.isArray(otro[k])) continue; if(!Array.isArray(out[k])) out[k]=[];
     const m=new Map(out[k].map(x=>[x.id,x]));
     for(const x of otro[k]){
@@ -2959,6 +2960,7 @@ function ensureExtras(d){
   if(a.escenarioPts==null) a.escenarioPts=2;  // puntos de rentabilidad que separan los escenarios pesimista/optimista
   if(!d.saldosBanco) d.saldosBanco={};
   if(!Array.isArray(d.pendientes)) d.pendientes=[];
+  if(!Array.isArray(d.vales)) d.vales=[];               // vales, tarjetas regalo, cupones y lotería, ver «Vales y tarjetas regalo» en Objetivos
   if(!Array.isArray(d.inversiones)) d.inversiones=[];   // cierres de inversiones (posiciones por broker), ver «Inversiones»
 }
 const TIPOS_REPARTO=['liquidez','renta_variable','renta_fija','cripto'];
@@ -3235,7 +3237,7 @@ function renderBanner(){
   const au=S.filter(r=>r.auto && !r.auto.revisado).at(-1);
   const hintAuto=au?`<div class="hint" style="font-size:13.5px;margin-bottom:14px"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">🤖 <span>Cierre de <b>${fmtMesL(au.mes)}</b> hecho automáticamente el ${fmtFecha(au.fecha)}.${au.auto.arrastradas.length?` Estos valores no tienen fuente automática y son los del cierre anterior: <b>${au.auto.arrastradas.map(nombreCuenta).map(esc).join(', ')}</b>.`:' Todos los valores vienen de fuentes automáticas.'}</span><button class="btn sm" id="autoRev">Revisar</button><button class="btn sm primary" id="autoOk">Está bien</button></div></div>`:'';
   const bancos=alertasBancos().map(a=>`<div class="hint alerta" style="${a.grave?'':'border-left-color:var(--s4)'}">${a.txt}</div>`).join('');
-  el.innerHTML = bancos + alertas + hintAuto + (toca && !au ? `<div class="hint" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13.5px;margin-bottom:14px">${txt}<button class="btn sm primary" id="bannerBtn">Hacer cierre</button></div>` : '');
+  el.innerHTML = bancos + alertas + avisoVales() + hintAuto + (toca && !au ? `<div class="hint" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13.5px;margin-bottom:14px">${txt}<button class="btn sm primary" id="bannerBtn">Hacer cierre</button></div>` : '');
   if(toca && !au) $('#bannerBtn').onclick=()=>openForm();
   if(au){ $('#autoRev').onclick=()=>openForm(au.id); $('#autoOk').onclick=async()=>{ au.auto.revisado=true; await save(); renderBanner(); }; }
 }
@@ -3285,6 +3287,7 @@ function escenariosTxt(o,v,aporte,meta,L){
 }
 function renderObjetivos(){
   if(!D || !$('#oMetas')) return;
+  renderVales();
   const S=serie(); const L=S.at(-1);
   if(!L){ $('#oMetas').innerHTML='<div class="card"><p class="muted">Haz tu primer cierre para ver tus objetivos.</p></div>'; return; }
   const ah=ahorroMensual();
@@ -3455,6 +3458,88 @@ $('#oPend').addEventListener('click',async e=>{
   else return;
   await save(); renderObjetivos();
 });
+
+/* ----- Vales y tarjetas regalo ----- */
+// Vales, tarjetas regalo, cupones y décimos de lotería con su caducidad. No cuentan en el patrimonio: es solo para no olvidarlos.
+const VALE_TIPOS={vale:'Vale / cupón',tarjeta:'Tarjeta regalo',loteria:'Lotería',otro:'Otro'};
+const valeResto=v=>Math.max(0,Math.round(((+v.importe||0)-(+v.gastado||0))*100)/100);
+const valeDias=v=>v.caduca?diasEntre(hoy(),v.caduca):null;   // días hasta la caducidad (negativo: ya pasó)
+let verUsados=false;
+function valeCaducaTxt(v){
+  const d=valeDias(v); if(d==null) return '<span class="muted">Sin caducidad</span>';
+  const f=fmtFecha(v.caduca), lot=v.tipo==='loteria';
+  if(v.usado) return `<span class="muted">${f}</span>`;
+  if(d<0) return `<span class="down">${lot?'Sorteado':'Caducó'} el ${f}</span>`;
+  if(d===0) return `<b class="down">${lot?'Sorteo hoy':'Caduca hoy'}</b>`;
+  const txt=`${f} <span class="muted" style="font-size:12px">· ${lot?'sorteo ':''}en ${d} día${d===1?'':'s'}</span>`;
+  return d<=30?`<b style="color:var(--s4)">${txt}</b>`:txt;
+}
+function renderVales(){
+  const el=$('#oVales'); if(!el) return;
+  const V=D.vales, pend=V.filter(v=>!v.usado);
+  const disp=Math.round(pend.filter(v=>v.tipo!=='loteria').reduce((a,v)=>a+valeResto(v),0)*100)/100;
+  const lot=pend.filter(v=>v.tipo==='loteria').reduce((a,v)=>a+valeResto(v),0);
+  const orden=(a,b)=>(a.usado-b.usado) || (a.usado?(b.fechaUso||'').localeCompare(a.fechaUso||''):((a.caduca||'9999')).localeCompare(b.caduca||'9999'));
+  const lista=(verUsados?V:pend).slice().sort(orden);
+  el.innerHTML=`<div class="cardhead"><h2>Vales y tarjetas regalo</h2><span class="num" style="font-weight:600">${pend.length?`Por gastar: ${eur2.format(disp)}${lot?` <span class="muted" style="font-weight:400">+ ${eur2.format(lot)} en lotería</span>`:''}`:''}</span></div>
+    <p class="muted" style="margin-top:0;font-size:12.5px">Cupones, tarjetas regalo, vales de empresa o décimos de lotería, ordenados por caducidad. «Gastar parte» descuenta lo que uses y «Usado» lo da por terminado. No cuentan en tu patrimonio; el Resumen te avisa 30 días antes de que caduquen.</p>
+    ${lista.length?`<div class="tablewrap"><table><thead><tr><th>Vale</th><th>Tipo</th><th>Caduca</th><th class="r">Saldo</th><th></th></tr></thead><tbody>${lista.map(v=>{
+      const r=valeResto(v), lotV=v.tipo==='loteria';
+      return `<tr data-vid="${v.id}" class="${v.usado?'muted':''}"><td><b>${esc(v.nombre)}</b>${v.nota?`<div class="muted" style="font-size:12px">${esc(v.nota)}</div>`:''}</td><td>${esc(VALE_TIPOS[v.tipo]||v.tipo)}</td><td class="num">${valeCaducaTxt(v)}</td>
+        <td class="r num">${eur2.format(v.usado?(+v.importe||0):r)}${!v.usado&&v.gastado>0?`<div class="muted" style="font-size:12px">de ${eur2.format(v.importe)}</div>`:''}</td>
+        <td class="r" style="white-space:nowrap">${v.usado?`<span class="pill">${lotV?'Sorteado':'Usado'} ${v.fechaUso?fmtFecha(v.fechaUso):''}</span> <button class="btn sm" data-vreab>Reabrir</button>`
+          :`${lotV?'':`<button class="btn sm" data-vparte>Gastar parte</button> `}<button class="btn sm" data-vok>${lotV?'Sorteado':'Usado'}</button>`} <button class="btn sm" data-vedit aria-label="Editar">✎</button> <button class="btn sm danger" data-vdel aria-label="Borrar">✕</button></td></tr>`;}).join('')}</tbody></table></div>`:'<p class="muted">No tienes vales pendientes.</p>'}
+    ${V.some(v=>v.usado)?`<button class="linkbtn" id="vVer" style="margin:8px 0">${verUsados?'Ocultar los usados':'Ver también los usados'}</button>`:''}
+    <div class="fields" style="margin:12px 0 0;align-items:flex-end;gap:10px">
+      <label class="field" style="flex:1;min-width:150px">Nombre<input id="vNom" placeholder="p. ej. Amazon"></label>
+      <label class="field">Tipo<select id="vTipo">${Object.entries(VALE_TIPOS).map(([k,n])=>`<option value="${k}">${n}</option>`).join('')}</select></label>
+      <label class="field">Importe<input id="vImp" inputmode="decimal" placeholder="25" style="width:80px;text-align:right"></label>
+      <label class="field">Caduca (opcional)<input id="vCad" type="date"></label>
+      <label class="field" style="flex:1;min-width:150px">Nota<input id="vNota" placeholder="código, dónde se usa…"></label>
+      <button class="btn primary" id="vAdd">Añadir</button>
+    </div>`;
+  $('#vAdd').onclick=async()=>{
+    const nom=$('#vNom').value.trim(), v=parseExpr($('#vImp').value);
+    if(!nom||v==null||isNaN(v)||v<=0){ alert('Indica el nombre y el importe.'); return; }
+    D.vales.push({id:uid('v'),nombre:nom,tipo:$('#vTipo').value,importe:Math.round(v*100)/100,gastado:0,caduca:$('#vCad').value||'',nota:$('#vNota').value.trim(),fecha:hoy(),usado:false});
+    await save(); renderVales(); renderBanner(); toast('Vale añadido');
+  };
+  if($('#vVer')) $('#vVer').onclick=()=>{ verUsados=!verUsados; renderVales(); };
+}
+$('#oVales').addEventListener('click',async e=>{
+  const tr=e.target.closest('tr[data-vid]'); if(!tr) return; const v=D.vales.find(x=>x.id===tr.dataset.vid); if(!v) return;
+  if(e.target.closest('[data-vok]')){ v.usado=true; v.fechaUso=hoy(); }
+  else if(e.target.closest('[data-vreab]')){ v.usado=false; delete v.fechaUso; }
+  else if(e.target.closest('[data-vparte]')){
+    const r=valeResto(v), s=prompt(`¿Cuánto has gastado de «${v.nombre}»? Quedan ${eur2.format(r)}.`); if(s==null) return;
+    const x=parseExpr(s); if(x==null||isNaN(x)||x<=0){ alert('Importe no válido.'); return; }
+    v.gastado=Math.round(((+v.gastado||0)+Math.min(x,r))*100)/100;
+    if(valeResto(v)<=0){ v.usado=true; v.fechaUso=hoy(); toast('Vale gastado por completo'); } else toast(`Quedan ${eur2.format(valeResto(v))}`);
+  }
+  else if(e.target.closest('[data-vedit]')){
+    const nom=prompt('Nombre',v.nombre); if(nom==null) return;
+    const imp=prompt('Importe total del vale',nf2.format(v.importe)); if(imp==null) return;
+    const cad=prompt('Caducidad (AAAA-MM-DD, vacío si no caduca)',v.caduca||''); if(cad==null) return;
+    const nota=prompt('Nota',v.nota||''); if(nota==null) return;
+    const x=parseExpr(imp);
+    if(cad.trim() && !/^\d{4}-\d{2}-\d{2}$/.test(cad.trim())){ alert('La fecha debe ir como AAAA-MM-DD.'); return; }
+    if(nom.trim()) v.nombre=nom.trim(); if(x!=null&&!isNaN(x)&&x>0) v.importe=Math.round(x*100)/100;
+    v.caduca=cad.trim(); v.nota=nota.trim();
+  }
+  else if(e.target.closest('[data-vdel]')){ if(!confirm(`¿Borrar «${v.nombre}»?`)) return; D.vales=D.vales.filter(x=>x!==v); }
+  else return;
+  await save(); renderVales(); renderBanner();
+});
+// Aviso en el Resumen: vales que caducan en 30 días (o ya caducados sin usar) y lotería sorteada pendiente de comprobar
+function avisoVales(){
+  const V=(D.vales||[]).filter(v=>!v.usado && v.caduca).map(v=>({v,d:valeDias(v)})).filter(x=>x.d<=(x.v.tipo==='loteria'?7:30)).sort((a,b)=>a.d-b.d);
+  if(!V.length) return '';
+  const it=({v,d})=>{ const lot=v.tipo==='loteria', n=`<b>${esc(v.nombre)}</b> (${eur2.format(valeResto(v))})`;
+    if(lot) return d<0?`${n}: ya se ha sorteado, comprueba si ha tocado`:d===0?`${n}: el sorteo es hoy`:`${n}: sorteo en ${d} día${d===1?'':'s'}`;
+    return d<0?`${n}: caducó el ${fmtFecha(v.caduca)}`:d===0?`${n}: caduca hoy`:`${n}: caduca en ${d} día${d===1?'':'s'}`; };
+  const grave=V.some(x=>x.d<=7 && x.v.tipo!=='loteria');
+  return `<div class="hint alerta" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;${grave?'':'border-left-color:var(--s4)'}">🎟️ <span>${V.map(it).join(' · ')}.</span><button class="btn sm" onclick="show('objetivos');setTimeout(()=>$('#oVales').scrollIntoView({behavior:'smooth'}),50)">Ver vales</button></div>`;
+}
 
 /* ----- Suscripciones y cobros recurrentes ----- */
 function detectarSuscripciones(){
