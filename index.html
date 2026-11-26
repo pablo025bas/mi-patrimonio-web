@@ -689,7 +689,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='348cae7c';
+const VERSION='f9e1a0ff';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -1154,6 +1154,9 @@ function odSalir(){
   ['od_tok','od_ruta','od_dir','modo','cache','od_pend'].forEach(k=>ls.set(k,'')); od=null; location.reload();
 }
 
+// Un paso del arranque que no responde (permiso del navegador, IndexedDB, archivo de OneDrive) no puede dejar la app en blanco:
+// pasado el plazo se rechaza y boot enseña la pantalla para volver a abrir el archivo.
+const conPlazo=(pr,ms,paso)=>new Promise((res,rej)=>{ const t=setTimeout(()=>{ console.warn('Arranque: «'+paso+'» no responde tras '+ms/1000+' s'); rej(Object.assign(new Error(paso+' no responde'),{plazo:true})); },ms); Promise.resolve(pr).then(v=>{ clearTimeout(t); res(v); },e=>{ clearTimeout(t); rej(e); }); });
 async function boot(){
   await bloquear();
   const act=$('#connectActions'), note=$('#connectNote');
@@ -1163,13 +1166,16 @@ async function boot(){
   try{ volvio=await odHandleRedirect(); }catch(e){ alert('No se pudo iniciar sesión con Microsoft: '+e.message); }
   if(volvio || (ls.get('modo')==='od' && ls.get('od_tok'))){ await odIniciar(); return; }
   if(HAS_FS){
-    const h = await idb.get('handle');
+    let h; try{ h = await conPlazo(idb.get('handle'),5000,'memoria del navegador (IndexedDB)'); }catch(e){ h=undefined; }
     if(h){
-      let p='prompt'; try{ p = await h.queryPermission({mode:'readwrite'}); }catch(e){}
-      if(p==='granted'){ try{ await useHandle(h); return; }catch(e){ console.warn(e); } }
-      $('#connectMsg').innerHTML = `Pulsa para volver a abrir <b>${esc(h.name)}</b>. El navegador te pedirá permiso para editarlo.`;
+      let p='prompt', atasco=false; try{ p = await conPlazo(h.queryPermission({mode:'readwrite'}),5000,'permiso del archivo'); }catch(e){ atasco=!!e.plazo; }
+      if(p==='granted'){ try{ await conPlazo(useHandle(h),20000,'lectura de '+h.name); return; }catch(e){ console.warn(e); atasco=atasco||!!e.plazo; } }
+      $('#connectMsg').innerHTML = atasco
+        ? `El navegador no ha conseguido leer <b>${esc(h.name)}</b> (se ha quedado esperando). Pulsa para abrirlo de nuevo y, si vuelve a pasar, usa «Usar otro archivo» y elige tu <b>datos.json</b> en su carpeta de OneDrive.`
+        : `Pulsa para volver a abrir <b>${esc(h.name)}</b>. El navegador te pedirá permiso para editarlo.`;
       act.innerHTML = `<button class="btn primary" id="reBtn">Abrir ${esc(h.name)}</button><button class="linkbtn" id="otherBtn">Usar otro archivo</button>`;
-      $('#reBtn').onclick = async()=>{ try{ if(await h.requestPermission({mode:'readwrite'})==='granted') await useHandle(h); }catch(e){
+      $('#reBtn').onclick = async()=>{ try{ if(await h.requestPermission({mode:'readwrite'})==='granted') await conPlazo(useHandle(h),20000,'lectura de '+h.name); }catch(e){
+        if(e.plazo){ alert('El navegador sigue sin poder leer «'+h.name+'».\n\nElige tu datos.json en su carpeta de OneDrive.'); pickFile(); return; }
         if(e.name==='NotFoundError'){ await idb.del('handle'); alert('«'+h.name+'» ya no está donde estaba (lo has movido o renombrado).\n\nAhora elige el archivo en su carpeta nueva de OneDrive.'); }
         else alert('No se pudo abrir el archivo: '+e.message+'\n\nElígelo de nuevo.');
         pickFile(); } };
