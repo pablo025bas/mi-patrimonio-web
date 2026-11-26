@@ -339,6 +339,7 @@ nav .ti{display:none}nav .s{display:none}
       <div class="seg" id="ppSeg" style="margin:-6px 0 16px"><button data-pp="1">Con plan de pensiones</button><button data-pp="0">Sin plan de pensiones</button></div>
       <div id="resBanner"></div>
       <div class="grid kpis" id="kpis"></div>
+      <div id="resVales"></div>
       <div class="grid two" style="margin-bottom:14px">
         <div class="card">
           <div class="cardhead"><h2 id="chTotalTitle">Evolución del patrimonio</h2><div class="seg" id="realSeg" title="Muestra también el patrimonio ajustado a la inflación, en euros de hoy"><button data-real="1">€ constantes</button></div><div class="seg" id="rangeSeg"><button data-r="12">1 año</button><button data-r="36">3 años</button><button data-r="0" aria-pressed="true">Todo</button></div></div>
@@ -558,7 +559,7 @@ nav .ti{display:none}nav .s{display:none}
       </details>
       <div class="grid two" style="margin-bottom:14px"><div class="card" id="oReparto"></div><div class="card" id="oColchon"></div></div>
       <div class="card" id="oPend"></div>
-      <div class="card" id="oVales" style="margin-top:14px"></div>
+      <div class="card" id="oVales" style="margin-top:14px;scroll-margin-top:80px"></div>
     </section>
 
     <!-- PREVISIÓN -->
@@ -688,7 +689,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='88d043c7';
+const VERSION='348cae7c';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -3239,6 +3240,7 @@ function renderBanner(){
   const bancos=alertasBancos().map(a=>`<div class="hint alerta" style="${a.grave?'':'border-left-color:var(--s4)'}">${a.txt}</div>`).join('');
   el.innerHTML = bancos + alertas + avisoVales() + hintAuto + (toca && !au ? `<div class="hint" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13.5px;margin-bottom:14px">${txt}<button class="btn sm primary" id="bannerBtn">Hacer cierre</button></div>` : '');
   if(toca && !au) $('#bannerBtn').onclick=()=>openForm();
+  renderResVales();
   if(au){ $('#autoRev').onclick=()=>openForm(au.id); $('#autoOk').onclick=async()=>{ au.auto.revisado=true; await save(); renderBanner(); }; }
 }
 function descargarICS(){
@@ -3530,6 +3532,19 @@ $('#oVales').addEventListener('click',async e=>{
   else return;
   await save(); renderVales(); renderBanner();
 });
+// Acceso a los vales en el Resumen: lo que queda por gastar y el próximo en caducar
+function irVales(){ show('objetivos'); const ir=()=>$('#oVales').scrollIntoView({block:'start'}); requestAnimationFrame(()=>requestAnimationFrame(ir)); setTimeout(ir,350); }   // otra vez cuando acaban de pintarse los gráficos
+function renderResVales(){
+  const el=$('#resVales'); if(!el||!D) return;
+  const pend=(D.vales||[]).filter(v=>!v.usado), dinero=pend.filter(v=>v.tipo!=='loteria');
+  const tot=Math.round(dinero.reduce((a,v)=>a+valeResto(v),0)*100)/100, lot=pend.filter(v=>v.tipo==='loteria').reduce((a,v)=>a+valeResto(v),0);
+  const prox=pend.filter(v=>v.caduca && valeDias(v)>=0).sort((a,b)=>a.caduca.localeCompare(b.caduca))[0];
+  const detalle=pend.length?`<b class="num">${eur2.format(tot)}</b> por gastar en ${dinero.length} vale${dinero.length===1?'':'s'}${lot?` <span class="muted">+ ${eur2.format(lot)} en lotería</span>`:''}${prox?` <span class="muted">· ${prox.tipo==='loteria'?'sorteo':'caduca antes'}: ${esc(prox.nombre)}, ${fmtFecha(prox.caduca)}</span>`:''}`
+    :'<span class="muted">No tienes vales ni tarjetas regalo pendientes.</span>';
+  el.innerHTML=`<div class="card" id="resValesBtn" role="button" tabindex="0" title="Ver tus vales y tarjetas regalo" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px 16px;cursor:pointer;font-size:13.5px">
+    <span style="font-size:18px" aria-hidden="true">🎟️</span><span style="font-weight:600">Vales y tarjetas regalo</span><span style="flex:1;min-width:200px">${detalle}</span><button class="btn sm">${pend.length?'Ver vales':'Añadir'}</button></div>`;
+  const b=$('#resValesBtn'); b.onclick=irVales; b.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); irVales(); } };
+}
 // Aviso en el Resumen: vales que caducan en 30 días (o ya caducados sin usar) y lotería sorteada pendiente de comprobar
 function avisoVales(){
   const V=(D.vales||[]).filter(v=>!v.usado && v.caduca).map(v=>({v,d:valeDias(v)})).filter(x=>x.d<=(x.v.tipo==='loteria'?7:30)).sort((a,b)=>a.d-b.d);
@@ -3538,7 +3553,7 @@ function avisoVales(){
     if(lot) return d<0?`${n}: ya se ha sorteado, comprueba si ha tocado`:d===0?`${n}: el sorteo es hoy`:`${n}: sorteo en ${d} día${d===1?'':'s'}`;
     return d<0?`${n}: caducó el ${fmtFecha(v.caduca)}`:d===0?`${n}: caduca hoy`:`${n}: caduca en ${d} día${d===1?'':'s'}`; };
   const grave=V.some(x=>x.d<=7 && x.v.tipo!=='loteria');
-  return `<div class="hint alerta" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;${grave?'':'border-left-color:var(--s4)'}">🎟️ <span>${V.map(it).join(' · ')}.</span><button class="btn sm" onclick="show('objetivos');setTimeout(()=>$('#oVales').scrollIntoView({behavior:'smooth'}),50)">Ver vales</button></div>`;
+  return `<div class="hint alerta" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;${grave?'':'border-left-color:var(--s4)'}">🎟️ <span>${V.map(it).join(' · ')}.</span><button class="btn sm" onclick="irVales()">Ver vales</button></div>`;
 }
 
 /* ----- Suscripciones y cobros recurrentes ----- */
