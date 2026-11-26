@@ -689,7 +689,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='f9e1a0ff';
+const VERSION='b640fa31';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -3472,7 +3472,7 @@ $('#oPend').addEventListener('click',async e=>{
 const VALE_TIPOS={vale:'Vale / cupón',tarjeta:'Tarjeta regalo',loteria:'Lotería',otro:'Otro'};
 const valeResto=v=>Math.max(0,Math.round(((+v.importe||0)-(+v.gastado||0))*100)/100);
 const valeDias=v=>v.caduca?diasEntre(hoy(),v.caduca):null;   // días hasta la caducidad (negativo: ya pasó)
-let verUsados=false;
+let verUsados=false, valeEdit=null;   // valeEdit: id del vale que se está editando en su fila
 function valeCaducaTxt(v){
   const d=valeDias(v); if(d==null) return '<span class="muted">Sin caducidad</span>';
   const f=fmtFecha(v.caduca), lot=v.tipo==='loteria';
@@ -3482,21 +3482,48 @@ function valeCaducaTxt(v){
   const txt=`${f} <span class="muted" style="font-size:12px">· ${lot?'sorteo ':''}en ${d} día${d===1?'':'s'}</span>`;
   return d<=30?`<b style="color:var(--s4)">${txt}</b>`:txt;
 }
+// Fila de edición: todos los datos del vale
+function valeFilaEdit(v){
+  const n=x=>x?nf2.format(x):'';
+  return `<tr data-vid="${v.id}" class="vedit"><td colspan="6" style="background:var(--surface-2)">
+    <div class="fields" style="margin:4px 0;align-items:flex-end;gap:10px">
+      <label class="field" style="flex:1;min-width:150px">Nombre<input data-e="nombre" value="${esc(v.nombre)}"></label>
+      <label class="field">Tipo<select data-e="tipo">${Object.entries(VALE_TIPOS).map(([k,t])=>`<option value="${k}" ${v.tipo===k?'selected':''}>${t}</option>`).join('')}</select></label>
+      <label class="field">Importe total<input data-e="importe" inputmode="decimal" value="${n(v.importe)}" style="width:90px;text-align:right"></label>
+      <label class="field">Ya gastado<input data-e="gastado" inputmode="decimal" value="${n(v.gastado)}" placeholder="0" style="width:90px;text-align:right"></label>
+      <label class="field">Caduca<input data-e="caduca" type="date" value="${esc(v.caduca||'')}"></label>
+      <label class="field">Añadido el<input data-e="fecha" type="date" value="${esc(v.fecha||'')}"></label>
+    </div>
+    <div class="fields" style="margin:8px 0 4px;align-items:flex-end;gap:10px">
+      <label class="field" style="flex:1;min-width:200px">Nota<input data-e="nota" value="${esc(v.nota||'')}" placeholder="código, dónde se usa…"></label>
+      <label class="field" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-e="usado" ${v.usado?'checked':''}> ${v.tipo==='loteria'?'Sorteado':'Usado'}</label>
+      <label class="field">el día<input data-e="fechaUso" type="date" value="${esc(v.fechaUso||'')}"></label>
+      <button class="btn sm primary" data-vsave>Guardar</button><button class="btn sm" data-vcancel>Cancelar</button>
+    </div></td></tr>`;
+}
+function valeFila(v){
+  if(v.id===valeEdit) return valeFilaEdit(v);
+  const r=valeResto(v), lot=v.tipo==='loteria', ok=lot?'Sorteado':'Usado';
+  return `<tr data-vid="${v.id}" class="${v.usado?'muted':''}">
+    <td style="width:1%"><input type="checkbox" data-vchk ${v.usado?'checked':''} title="${v.usado?'Volver a dejarlo pendiente':'Marcar como '+ok.toLowerCase()}" aria-label="${ok}: ${esc(v.nombre)}" style="width:18px;height:18px;cursor:pointer"></td>
+    <td><b style="${v.usado?'text-decoration:line-through':''}">${esc(v.nombre)}</b>${v.nota?`<div class="muted" style="font-size:12px">${esc(v.nota)}</div>`:''}${v.usado?`<div class="muted" style="font-size:12px">${ok}${v.fechaUso?' el '+fmtFecha(v.fechaUso):''}</div>`:''}</td>
+    <td>${esc(VALE_TIPOS[v.tipo]||v.tipo)}</td><td class="num">${valeCaducaTxt(v)}</td>
+    <td class="r num">${eur2.format(v.usado?(+v.importe||0):r)}${!v.usado&&v.gastado>0?`<div class="muted" style="font-size:12px">de ${eur2.format(v.importe)}</div>`:''}</td>
+    <td class="r" style="white-space:nowrap">${!v.usado&&!lot&&r>0?'<button class="btn sm" data-vparte>Gastar parte</button> ':''}<button class="btn sm" data-vedit aria-label="Editar" title="Editar">✎</button> <button class="btn sm danger" data-vdel aria-label="Borrar" title="Borrar">✕</button></td></tr>`;
+}
 function renderVales(){
   const el=$('#oVales'); if(!el) return;
+  // Si la app se repinta mientras editas un vale (sincronización, otro dispositivo…), se conserva lo que llevas escrito
+  const prev=el.querySelector('tr.vedit'), escrito={};
+  if(prev && prev.dataset.vid===valeEdit) prev.querySelectorAll('[data-e]').forEach(i=>{ escrito[i.dataset.e]=i.type==='checkbox'?i.checked:i.value; });
   const V=D.vales, pend=V.filter(v=>!v.usado);
   const disp=Math.round(pend.filter(v=>v.tipo!=='loteria').reduce((a,v)=>a+valeResto(v),0)*100)/100;
   const lot=pend.filter(v=>v.tipo==='loteria').reduce((a,v)=>a+valeResto(v),0);
   const orden=(a,b)=>(a.usado-b.usado) || (a.usado?(b.fechaUso||'').localeCompare(a.fechaUso||''):((a.caduca||'9999')).localeCompare(b.caduca||'9999'));
-  const lista=(verUsados?V:pend).slice().sort(orden);
+  const lista=V.filter(v=>verUsados||!v.usado||v.id===valeEdit).sort(orden);
   el.innerHTML=`<div class="cardhead"><h2>Vales y tarjetas regalo</h2><span class="num" style="font-weight:600">${pend.length?`Por gastar: ${eur2.format(disp)}${lot?` <span class="muted" style="font-weight:400">+ ${eur2.format(lot)} en lotería</span>`:''}`:''}</span></div>
-    <p class="muted" style="margin-top:0;font-size:12.5px">Cupones, tarjetas regalo, vales de empresa o décimos de lotería, ordenados por caducidad. «Gastar parte» descuenta lo que uses y «Usado» lo da por terminado. No cuentan en tu patrimonio; el Resumen te avisa 30 días antes de que caduquen.</p>
-    ${lista.length?`<div class="tablewrap"><table><thead><tr><th>Vale</th><th>Tipo</th><th>Caduca</th><th class="r">Saldo</th><th></th></tr></thead><tbody>${lista.map(v=>{
-      const r=valeResto(v), lotV=v.tipo==='loteria';
-      return `<tr data-vid="${v.id}" class="${v.usado?'muted':''}"><td><b>${esc(v.nombre)}</b>${v.nota?`<div class="muted" style="font-size:12px">${esc(v.nota)}</div>`:''}</td><td>${esc(VALE_TIPOS[v.tipo]||v.tipo)}</td><td class="num">${valeCaducaTxt(v)}</td>
-        <td class="r num">${eur2.format(v.usado?(+v.importe||0):r)}${!v.usado&&v.gastado>0?`<div class="muted" style="font-size:12px">de ${eur2.format(v.importe)}</div>`:''}</td>
-        <td class="r" style="white-space:nowrap">${v.usado?`<span class="pill">${lotV?'Sorteado':'Usado'} ${v.fechaUso?fmtFecha(v.fechaUso):''}</span> <button class="btn sm" data-vreab>Reabrir</button>`
-          :`${lotV?'':`<button class="btn sm" data-vparte>Gastar parte</button> `}<button class="btn sm" data-vok>${lotV?'Sorteado':'Usado'}</button>`} <button class="btn sm" data-vedit aria-label="Editar">✎</button> <button class="btn sm danger" data-vdel aria-label="Borrar">✕</button></td></tr>`;}).join('')}</tbody></table></div>`:'<p class="muted">No tienes vales pendientes.</p>'}
+    <p class="muted" style="margin-top:0;font-size:12.5px">Cupones, tarjetas regalo, vales de empresa o décimos de lotería, ordenados por caducidad. Marca la casilla cuando lo hayas usado; «Gastar parte» descuenta lo que uses de un vale que se puede gastar poco a poco y ✎ cambia cualquier dato. No cuentan en tu patrimonio; el Resumen te avisa 30 días antes de que caduquen.</p>
+    ${lista.length?`<div class="tablewrap"><table><thead><tr><th title="Usado">✓</th><th>Vale</th><th>Tipo</th><th>Caduca</th><th class="r">Saldo</th><th></th></tr></thead><tbody>${lista.map(valeFila).join('')}</tbody></table></div>`:'<p class="muted">No tienes vales pendientes.</p>'}
     ${V.some(v=>v.usado)?`<button class="linkbtn" id="vVer" style="margin:8px 0">${verUsados?'Ocultar los usados':'Ver también los usados'}</button>`:''}
     <div class="fields" style="margin:12px 0 0;align-items:flex-end;gap:10px">
       <label class="field" style="flex:1;min-width:150px">Nombre<input id="vNom" placeholder="p. ej. Amazon"></label>
@@ -3513,28 +3540,42 @@ function renderVales(){
     await save(); renderVales(); renderBanner(); toast('Vale añadido');
   };
   if($('#vVer')) $('#vVer').onclick=()=>{ verUsados=!verUsados; renderVales(); };
+  const ed=el.querySelector('tr.vedit');
+  if(ed){ const hay=Object.keys(escrito).length; ed.querySelectorAll('[data-e]').forEach(i=>{ const k=i.dataset.e; if(k in escrito){ if(i.type==='checkbox') i.checked=escrito[k]; else i.value=escrito[k]; } });
+    if(!hay) ed.querySelector('[data-e="nombre"]').focus(); ed.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target.tagName==='INPUT'&&e.target.type!=='checkbox'){ e.preventDefault(); ed.querySelector('[data-vsave]').click(); } else if(e.key==='Escape'){ valeEdit=null; renderVales(); } }); }
 }
+// Lee la fila de edición y la aplica al vale; devuelve un texto de error si algo no cuadra
+function valeGuardarEdit(v,tr){
+  const g=k=>tr.querySelector(`[data-e="${k}"]`);
+  const nom=g('nombre').value.trim(), imp=parseExpr(g('importe').value), gas=g('gastado').value.trim()?parseExpr(g('gastado').value):0;
+  if(!nom) return 'Indica el nombre.';
+  if(imp==null||isNaN(imp)||imp<=0) return 'El importe total debe ser mayor que 0.';
+  if(gas==null||isNaN(gas)||gas<0) return 'Lo ya gastado no es un importe válido.';
+  if(gas>imp) return 'Lo ya gastado no puede ser mayor que el importe total.';
+  const usado=g('usado').checked;
+  Object.assign(v,{nombre:nom,tipo:g('tipo').value,importe:Math.round(imp*100)/100,gastado:Math.round(gas*100)/100,caduca:g('caduca').value||'',fecha:g('fecha').value||v.fecha||hoy(),nota:g('nota').value.trim(),usado});
+  if(usado) v.fechaUso=g('fechaUso').value||v.fechaUso||hoy(); else delete v.fechaUso;
+  return null;
+}
+$('#oVales').addEventListener('change',async e=>{
+  if(!e.target.matches('[data-vchk]')) return;
+  const v=D.vales.find(x=>x.id===e.target.closest('tr[data-vid]').dataset.vid); if(!v) return;
+  if(e.target.checked){ v.usado=true; v.fechaUso=hoy(); toast(`«${v.nombre}» marcado como ${v.tipo==='loteria'?'sorteado':'usado'}`); }
+  else { v.usado=false; delete v.fechaUso; }
+  await save(); renderVales(); renderBanner();
+});
 $('#oVales').addEventListener('click',async e=>{
   const tr=e.target.closest('tr[data-vid]'); if(!tr) return; const v=D.vales.find(x=>x.id===tr.dataset.vid); if(!v) return;
-  if(e.target.closest('[data-vok]')){ v.usado=true; v.fechaUso=hoy(); }
-  else if(e.target.closest('[data-vreab]')){ v.usado=false; delete v.fechaUso; }
+  if(e.target.closest('[data-vedit]')){ valeEdit=v.id; renderVales(); return; }
+  if(e.target.closest('[data-vcancel]')){ valeEdit=null; renderVales(); return; }
+  if(e.target.closest('[data-vsave]')){ const err=valeGuardarEdit(v,tr); if(err){ alert(err); return; } valeEdit=null; toast('Vale guardado'); }
   else if(e.target.closest('[data-vparte]')){
     const r=valeResto(v), s=prompt(`¿Cuánto has gastado de «${v.nombre}»? Quedan ${eur2.format(r)}.`); if(s==null) return;
     const x=parseExpr(s); if(x==null||isNaN(x)||x<=0){ alert('Importe no válido.'); return; }
     v.gastado=Math.round(((+v.gastado||0)+Math.min(x,r))*100)/100;
     if(valeResto(v)<=0){ v.usado=true; v.fechaUso=hoy(); toast('Vale gastado por completo'); } else toast(`Quedan ${eur2.format(valeResto(v))}`);
   }
-  else if(e.target.closest('[data-vedit]')){
-    const nom=prompt('Nombre',v.nombre); if(nom==null) return;
-    const imp=prompt('Importe total del vale',nf2.format(v.importe)); if(imp==null) return;
-    const cad=prompt('Caducidad (AAAA-MM-DD, vacío si no caduca)',v.caduca||''); if(cad==null) return;
-    const nota=prompt('Nota',v.nota||''); if(nota==null) return;
-    const x=parseExpr(imp);
-    if(cad.trim() && !/^\d{4}-\d{2}-\d{2}$/.test(cad.trim())){ alert('La fecha debe ir como AAAA-MM-DD.'); return; }
-    if(nom.trim()) v.nombre=nom.trim(); if(x!=null&&!isNaN(x)&&x>0) v.importe=Math.round(x*100)/100;
-    v.caduca=cad.trim(); v.nota=nota.trim();
-  }
-  else if(e.target.closest('[data-vdel]')){ if(!confirm(`¿Borrar «${v.nombre}»?`)) return; D.vales=D.vales.filter(x=>x!==v); }
+  else if(e.target.closest('[data-vdel]')){ if(!confirm(`¿Borrar «${v.nombre}»?`)) return; D.vales=D.vales.filter(x=>x!==v); if(valeEdit===v.id) valeEdit=null; }
   else return;
   await save(); renderVales(); renderBanner();
 });
