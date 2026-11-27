@@ -689,7 +689,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='9d6bf415';
+const VERSION='dd01f6cf';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -3236,7 +3236,7 @@ async function autoCierre(){
 // el ahorro es lo que queda del cambio del patrimonio sin plan de pensiones (ingresos que sobran, vales, deudas…).
 function desgloseCierre(S,i,conMedia=true){
   const o=S[i], P=i?S[i-1]:null; if(!P) return null;
-  const r=o.r, p=P.r; let rend=0, aporte=0, aprox=false, hay=false;
+  const r=o.r, p=P.r; let rend=0, aporte=0, aprox=false, hay=false; const ents=[];
   for(const e of entidadesInversion()){
     if(!e.cuentas.some(c=>INVERSION.has(c.tipo))) continue;     // el plan de pensiones va aparte
     const v0=saldoEnt(p,e), v1=saldoEnt(r,e);
@@ -3244,9 +3244,9 @@ function desgloseCierre(S,i,conMedia=true){
     if(a!=null) hay=true;
     if(!v0&&!v1&&!a) continue;
     if(valorEstimado(r,e)||valorEstimado(p,e)) aprox=true;
-    rend+=v1-v0-(a||0); aporte+=a||0;
+    rend+=v1-v0-(a||0); aporte+=a||0; ents.push({l:e.entidad,ahora:v1,antes:v0,aporte:a==null?null:a,rend:v1-v0-(a||0)});
   }
-  const delta=o.sinPP-P.sinPP, D1={rend,aporte,ahorro:delta-rend,delta,aprox,hay};
+  const delta=o.sinPP-P.sinPP, D1={rend,aporte,ahorro:delta-rend,delta,aprox,hay,ents};
   if(hay&&conMedia){   // media de los cierres anteriores (hasta 6) en los que también se puede separar
     const prev=[]; for(let j=i-1;j>=1&&prev.length<6;j--){ const x=desgloseCierre(S.slice(0,j+1),j,false); if(x&&x.hay&&!x.aprox) prev.push(x.ahorro); }
     if(prev.length>=2){ D1.media=prev.reduce((a,b)=>a+b,0)/prev.length; D1.n=prev.length; }
@@ -3266,8 +3266,9 @@ function resumenCierre(id){
   // 1) Cómo ha ido el mes
   const DS=desgloseCierre(S,i);   // ahorro frente a rentabilidad de las inversiones
   // Comparación con el cierre anterior: cada fila trae el valor de ahora, el de antes y su cambio. Las filas «flujo» (ahorro e inversiones) comparan lo de este mes con lo del mes anterior.
-  const tabla=[];
+  const tabla=[], brokers=[];
   if(P){
+    for(const x of (DS?DS.ents:[]).slice().sort((a,b)=>b.ahora-a.ahora)) brokers.push({l:x.l,ahora:x.ahora,antes:x.antes,delta:x.ahora-x.antes,aporte:x.aporte,rend:x.rend});
     const fila=(l,a,b,flujo=false)=>({l,ahora:a,antes:b,delta:a-b,pct:!flujo&&b&&Math.abs((a-b)/b)<=5?(a-b)/Math.abs(b):null,flujo});
     const DSp=i>=2?desgloseCierre(S,i-1,false):null;
     tabla.push(fila('Patrimonio sin plan',o.sinPP,P.sinPP));
@@ -3342,7 +3343,7 @@ function resumenCierre(id){
   const nAl=al.filter(a=>a.nivel).length;
   return {id:r.id,mes:r.mes,fecha:r.fecha,anterior:P?P.r.fecha:null,
     asunto:`📊 Cierre de ${fmtMesL(r.mes)}: ${eur.format(o.sinPP)}`+(DS&&DS.hay?` · ahorro ${sgn(DS.ahorro)}, inversiones ${sgn(DS.rend)}`:P?` (${sgn(o.delta)})`:'')+(nAl?` · ${nAl} alerta${nAl>1?'s':''}`:''),
-    desglose:DS&&DS.hay?DS:null,tabla,kpis,secciones:secs};
+    desglose:DS&&DS.hay?DS:null,tabla,brokers,kpis,secciones:secs};
 }
 const RC_COL={ok:'#1a7f4b',vigilar:'#b7791f',actuar:'#c0392b','':'#6b7280'}, RC_ICO={ok:'✅',vigilar:'🟠',actuar:'🔴','':'•'};
 function resumenCierreHTML(R){
@@ -3356,15 +3357,19 @@ function resumenCierreHTML(R){
     <table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px"><tr style="color:#6b7280;font-size:11.5px"><td style="padding:4px 8px"></td><td style="padding:4px 8px;text-align:right">Ahora</td><td style="padding:4px 8px;text-align:right">Antes</td><td style="padding:4px 8px;text-align:right">Cambio</td><td style="padding:4px 8px;text-align:right">%</td></tr>`+
     R.tabla.map(f=>`<tr style="border-top:1px solid rgba(128,128,128,.25)${f.flujo?';background:rgba(128,128,128,.07)':''}"><td style="padding:5px 8px">${esc(f.l)}</td>${celda(0)}${esc(eur.format(f.ahora))}</td>${celda(0)}${esc(eur.format(f.antes))}</td>${celda(f.delta,1)}<b>${esc(sgn(f.delta))}</b></td>${celda(f.delta,1)}${esc(f.pct==null?'–':pct(f.pct))}</td></tr>`).join('')+
     `</table><div style="font-size:11.5px;color:#6b7280;margin:4px 8px 0">En «Ahorro» e «Inversiones» se compara el mes con el mes anterior; en el resto, el saldo con el del cierre anterior (incluye lo que hayas aportado).</div>`:'';
+  const tb2=(R.brokers&&R.brokers.length)?`<h3 style="margin:20px 0 6px;font-size:15px">Por broker: cuánto es aportación y cuánto mercado</h3>
+    <table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px"><tr style="color:#6b7280;font-size:11.5px"><td style="padding:4px 8px"></td><td style="padding:4px 8px;text-align:right">Ahora</td><td style="padding:4px 8px;text-align:right">Antes</td><td style="padding:4px 8px;text-align:right">Cambio</td><td style="padding:4px 8px;text-align:right">Aportado</td><td style="padding:4px 8px;text-align:right">Mercado</td></tr>`+
+    R.brokers.map(f=>`<tr style="border-top:1px solid rgba(128,128,128,.25)"><td style="padding:5px 8px">${esc(f.l)}${f.aporte==null?' *':''}</td>${celda(0)}${esc(eur.format(f.ahora))}</td>${celda(0)}${esc(eur.format(f.antes))}</td>${celda(f.delta,1)}${esc(sgn(f.delta))}</td>${celda(0)}${esc(f.aporte==null?'–':sgn(f.aporte))}</td>${celda(f.rend,1)}<b>${esc(sgn(f.rend))}</b></td></tr>`).join('')+
+    `</table><div style="font-size:11.5px;color:#6b7280;margin:4px 8px 0">Aportado = dinero que entra o sale del broker; Mercado = lo que han subido o bajado tus inversiones.${R.brokers.some(f=>f.aporte==null)?' * Sin aportación registrada: se cuenta todo el cambio como mercado.':''}</div>`:'';
   const sc=R.secciones.map(s=>`<h3 style="margin:20px 0 6px;font-size:15px">${esc(s.titulo)}</h3>`+s.items.map(x=>`<div style="margin:5px 0;font-size:13.5px;line-height:1.45;padding-left:6px;border-left:3px solid ${RC_COL[x.nivel]}">${RC_ICO[x.nivel]} ${esc(x.txt)}</div>`).join('')).join('');
   return `<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif"><h2 style="margin:0;font-size:19px">Resumen del cierre de ${esc(fmtMesL(R.mes))}</h2>
     <div style="font-size:12.5px;color:#6b7280;margin:2px 0 12px">Cierre del ${esc(fmtFecha(R.fecha))}${R.anterior?` · comparado con el del ${esc(fmtFecha(R.anterior))}`:''}</div>
-    <table role="presentation" style="width:100%;border-collapse:separate;border-spacing:6px"><tr>${kp}</tr></table>${dsb}${tb}${sc}
+    <table role="presentation" style="width:100%;border-collapse:separate;border-spacing:6px"><tr>${kp}</tr></table>${dsb}${tb}${tb2}${sc}
     <p style="font-size:11.5px;color:#6b7280;margin:18px 0 0">Mi Patrimonio · Resumen generado automáticamente con tus datos. Explica y cuantifica; la decisión es tuya y no es asesoramiento financiero.</p></div>`;
 }
 function resumenCierreTexto(R){
   const ic={ok:'[ok]',vigilar:'[vigilar]',actuar:'[revisar]','':'-'};
-  return [`Resumen del cierre de ${fmtMesL(R.mes)} (${fmtFecha(R.fecha)})`,'',...R.kpis.map(k=>`${k.l}: ${k.v} · ${k.sub||''}`),...(R.tabla&&R.tabla.length?['','COMPARACIÓN CON EL CIERRE ANTERIOR (ahora | antes | cambio)',...R.tabla.map(f=>`- ${f.l}: ${eur.format(f.ahora)} | ${eur.format(f.antes)} | ${sgn(f.delta)}${f.pct==null?'':' ('+pct(f.pct)+')'}`)]:[]),...(R.desglose?['',`AHORRO: ${sgn(R.desglose.ahorro)} | INVERSIONES: ${sgn(R.desglose.rend)} (cambio del patrimonio sin plan: ${sgn(R.desglose.delta)})`]:[]),
+  return [`Resumen del cierre de ${fmtMesL(R.mes)} (${fmtFecha(R.fecha)})`,'',...R.kpis.map(k=>`${k.l}: ${k.v} · ${k.sub||''}`),...(R.tabla&&R.tabla.length?['','COMPARACIÓN CON EL CIERRE ANTERIOR (ahora | antes | cambio)',...R.tabla.map(f=>`- ${f.l}: ${eur.format(f.ahora)} | ${eur.format(f.antes)} | ${sgn(f.delta)}${f.pct==null?'':' ('+pct(f.pct)+')'}`)]:[]),...(R.brokers&&R.brokers.length?['','POR BROKER (ahora | antes | cambio | aportado | mercado)',...R.brokers.map(f=>`- ${f.l}: ${eur.format(f.ahora)} | ${eur.format(f.antes)} | ${sgn(f.delta)} | ${f.aporte==null?'–':sgn(f.aporte)} | ${sgn(f.rend)}`)]:[]),...(R.desglose?['',`AHORRO: ${sgn(R.desglose.ahorro)} | INVERSIONES: ${sgn(R.desglose.rend)} (cambio del patrimonio sin plan: ${sgn(R.desglose.delta)})`]:[]),
     ...R.secciones.flatMap(s=>['',s.titulo.toUpperCase(),...s.items.map(x=>`${ic[x.nivel]} ${x.txt}`)])].join('\n');
 }
 function mostrarResumenCierre(id){
