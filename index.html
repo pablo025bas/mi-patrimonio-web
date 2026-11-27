@@ -695,7 +695,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='ca6c315b';
+const VERSION='fde0e2d0';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -1488,8 +1488,7 @@ function histMensual(S){
     const o=S[i], P=S[i-1], r=o.r, p=P.r, V=s=>conPP?s.total:s.sinPP;
     let rend=0, hay=false;
     for(const e of ents){
-      const v0=saldoEnt(p,e), v1=saldoEnt(r,e);
-      const a=r.aportes&&r.aportes[e.entidad]!=null?r.aportes[e.entidad]:(calcAporte(e.entidad,p.fecha,r.fecha)||{}).v;
+      const {v0,v1,a}=medidaEnt(e,r,p);
       if(a!=null) hay=true;
       if(!v0&&!v1&&!a) continue;
       rend+=v1-v0-(a||0);
@@ -3040,14 +3039,40 @@ function entidadesInversion(){
   return [...m].filter(([,cs])=>cs.some(c=>TIPOS_INV_ENT.includes(c.tipo))).map(([entidad,cs])=>({entidad,cuentas:cs.filter(c=>c.tipo!=='beneficios')}));
 }
 const saldoEnt = (r,e) => e.cuentas.reduce((a,c)=>a+(r.saldos[c.id]||0),0);
+/* Valor inicial, valor final y dinero que ha entrado de fuera en las inversiones de una entidad entre dos cierres.
+   Si la entidad tiene efectivo y cartera, se mide solo la cartera (el efectivo no es rentabilidad) y la entrada es lo que realmente se invirtió:
+   1) compras − ventas de tus movimientos (categoría «Inversión»), si están al día; 2) si no, lo ingresado según el extracto del broker menos lo que ha subido el efectivo.
+   Sin cartera separada: la aportación anotada en el cierre o, si falta, el extracto / los traspasos. a=null: no se sabe. */
+function medidaEnt(e,r,p){
+  const ids=new Set(e.cuentas.map(c=>c.id)), efec=e.cuentas.filter(c=>c.tipo==='liquidez'), inv=e.cuentas.filter(c=>c.tipo!=='liquidez');
+  const sep=efec.length>0 && inv.length>0;
+  const sal=(s,cs)=>cs.reduce((a,c)=>a+(s.saldos[c.id]||0),0);
+  const ex=calcAporte(e.entidad,p.fecha,r.fecha), delEx=ex&&ex.src==='extracto del broker';
+  if(sep){
+    const gs=(D.gastos||[]).filter(g=>ids.has(g.cuenta)), ultima=gs.reduce((m,g)=>g.fecha>m?g.fecha:m,'');
+    const aEx = delEx ? ex.v-(sal(r,efec)-sal(p,efec)) : null;
+    if(ultima && toDate(ultima).getTime()>=toDate(r.fecha).getTime()-5*864e5){   // movimientos al día hasta este cierre
+      const a=-gs.filter(g=>g.cat==='inversion'&&g.fecha>p.fecha&&g.fecha<=r.fecha).reduce((s,g)=>s+g.importe,0);
+      // si el extracto del broker y el efectivo cuentan algo muy distinto, faltan operaciones por importar: se fía del extracto
+      if(aEx==null || Math.abs(a-aEx)<=Math.max(1000,.3*Math.abs(aEx))) return {v0:sal(p,inv),v1:sal(r,inv),a,src:'movimientos'};
+    }
+    if(delEx) return {v0:sal(p,inv),v1:sal(r,inv),a:aEx,src:'extracto'};
+  }
+  const v0=saldoEnt(p,e), v1=saldoEnt(r,e);
+  if(delEx) return {v0,v1,a:ex.v,src:'extracto'};
+  if(r.aportes&&r.aportes[e.entidad]!=null) return {v0,v1,a:r.aportes[e.entidad],src:'manual'};
+  return {v0,v1,a:ex?ex.v:null,src:ex?'traspasos':null};
+}
 function analisisRent(){
   const S=regsOrd(), ents=entidadesInversion(), meses=[];
   for(let i=1;i<S.length;i++){
-    const r=S[i], p=S[i-1]; if(!r.aportes) continue;
+    const r=S[i], p=S[i-1];
     if(ents.some(e=>valorEstimado(r,e) || valorEstimado(p,e))) continue;   // con un valor arrastrado del cierre automático la rentabilidad del mes (y del siguiente) no se puede calcular
+    const med=ents.map(e=>medidaEnt(e,r,p));
+    if(!r.aportes) continue;   // solo los cierres en los que se registraron las aportaciones
     let rend=0, aporte=0; const porEnt={};
-    for(const e of ents){
-      const a=r.aportes[e.entidad]||0, v0=saldoEnt(p,e), v1=saldoEnt(r,e);
+    for(const [k,e] of ents.entries()){
+      const {v0,v1,a:a0}=med[k], a=a0||0;
       if(!v0 && !v1 && !a) continue;
       const g=v1-v0-a, base=v0+a/2; // método Dietz modificado (aportación a mitad de periodo)
       porEnt[e.entidad]={g,a,v0,v1,ret:base>0?g/base:null}; rend+=g; aporte+=a;
@@ -3295,8 +3320,7 @@ function desgloseCierre(S,i,conMedia=true){
   const r=o.r, p=P.r; let rend=0, aporte=0, aprox=false, hay=false; const ents=[];
   for(const e of entidadesInversion()){
     if(!e.cuentas.some(c=>INVERSION.has(c.tipo))) continue;     // el plan de pensiones va aparte
-    const v0=saldoEnt(p,e), v1=saldoEnt(r,e);
-    const a=r.aportes&&r.aportes[e.entidad]!=null?r.aportes[e.entidad]:(calcAporte(e.entidad,p.fecha,r.fecha)||{}).v;
+    const {v0,v1,a}=medidaEnt(e,r,p);
     if(a!=null) hay=true;
     if(!v0&&!v1&&!a) continue;
     if(valorEstimado(r,e)||valorEstimado(p,e)) aprox=true;
