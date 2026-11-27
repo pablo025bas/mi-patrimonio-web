@@ -689,7 +689,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='d783dcf2';
+const VERSION='9d6bf415';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -3268,7 +3268,7 @@ function resumenCierre(id){
   // Comparación con el cierre anterior: cada fila trae el valor de ahora, el de antes y su cambio. Las filas «flujo» (ahorro e inversiones) comparan lo de este mes con lo del mes anterior.
   const tabla=[];
   if(P){
-    const fila=(l,a,b,flujo=false)=>({l,ahora:a,antes:b,delta:a-b,pct:!flujo&&b?(a-b)/Math.abs(b):null,flujo});
+    const fila=(l,a,b,flujo=false)=>({l,ahora:a,antes:b,delta:a-b,pct:!flujo&&b&&Math.abs((a-b)/b)<=5?(a-b)/Math.abs(b):null,flujo});
     const DSp=i>=2?desgloseCierre(S,i-1,false):null;
     tabla.push(fila('Patrimonio sin plan',o.sinPP,P.sinPP));
     if(DS&&DS.hay&&DSp&&DSp.hay){ tabla.push(fila('Ahorro del mes',DS.ahorro,DSp.ahorro,true)); tabla.push(fila('Inversiones (ganancia o pérdida del mes)',DS.rend,DSp.rend,true)); }
