@@ -689,7 +689,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='6f84c5c3';
+const VERSION='d783dcf2';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -3265,6 +3265,18 @@ function resumenCierre(id){
   kpis.push({l:'Invertido',v:pct(o.sinPP?o.inv/o.sinPP:null,0),sub:`${eur.format(o.inv)} de ${eur.format(o.sinPP)}`});
   // 1) Cómo ha ido el mes
   const DS=desgloseCierre(S,i);   // ahorro frente a rentabilidad de las inversiones
+  // Comparación con el cierre anterior: cada fila trae el valor de ahora, el de antes y su cambio. Las filas «flujo» (ahorro e inversiones) comparan lo de este mes con lo del mes anterior.
+  const tabla=[];
+  if(P){
+    const fila=(l,a,b,flujo=false)=>({l,ahora:a,antes:b,delta:a-b,pct:!flujo&&b?(a-b)/Math.abs(b):null,flujo});
+    const DSp=i>=2?desgloseCierre(S,i-1,false):null;
+    tabla.push(fila('Patrimonio sin plan',o.sinPP,P.sinPP));
+    if(DS&&DS.hay&&DSp&&DSp.hay){ tabla.push(fila('Ahorro del mes',DS.ahorro,DSp.ahorro,true)); tabla.push(fila('Inversiones (ganancia o pérdida del mes)',DS.rend,DSp.rend,true)); }
+    for(const k of ['liquidez','renta_variable','renta_fija','cripto','pension','beneficios','deudas']){
+      const a=o.tipos[k]||0, b=P.tipos[k]||0; if(['pension','beneficios','deudas'].includes(k)&&!a&&!b) continue;
+      tabla.push(fila(TIPO[k].nombre,a,b));
+    }
+  }
   const L1=[];
   if(P){
     const dLiq=(o.tipos.liquidez||0)-(P.tipos.liquidez||0);
@@ -3330,7 +3342,7 @@ function resumenCierre(id){
   const nAl=al.filter(a=>a.nivel).length;
   return {id:r.id,mes:r.mes,fecha:r.fecha,anterior:P?P.r.fecha:null,
     asunto:`📊 Cierre de ${fmtMesL(r.mes)}: ${eur.format(o.sinPP)}`+(DS&&DS.hay?` · ahorro ${sgn(DS.ahorro)}, inversiones ${sgn(DS.rend)}`:P?` (${sgn(o.delta)})`:'')+(nAl?` · ${nAl} alerta${nAl>1?'s':''}`:''),
-    desglose:DS&&DS.hay?DS:null,kpis,secciones:secs};
+    desglose:DS&&DS.hay?DS:null,tabla,kpis,secciones:secs};
 }
 const RC_COL={ok:'#1a7f4b',vigilar:'#b7791f',actuar:'#c0392b','':'#6b7280'}, RC_ICO={ok:'✅',vigilar:'🟠',actuar:'🔴','':'•'};
 function resumenCierreHTML(R){
@@ -3339,15 +3351,20 @@ function resumenCierreHTML(R){
   const caja=(ico,tit,v,txt)=>`<td style="width:50%;padding:12px 14px;border:2px solid ${cc(v)};border-radius:10px;vertical-align:top"><div style="font-size:12px;color:#6b7280">${ico} ${tit}</div><div style="font-size:26px;font-weight:700;color:${cc(v)}">${esc(sgn(v))}</div><div style="font-size:12px;color:#6b7280;line-height:1.35">${txt}</div></td>`;
   const dsb=D1?`<table role="presentation" style="width:100%;border-collapse:separate;border-spacing:6px;margin-top:4px"><tr>${caja('💰','Lo que has ahorrado',D1.ahorro,'Dinero nuevo que suma a tu patrimonio, sin contar los mercados.')}${caja('📈','Lo que han hecho tus inversiones',D1.rend,'Ganancia o pérdida de mercado. Las aportaciones no cuentan.')}</tr></table>
     <div style="font-size:12px;color:#6b7280;margin:0 6px 2px">Cambio del patrimonio sin plan: ${esc(sgn(D1.delta))} = ahorro ${esc(sgn(D1.ahorro))} + inversiones ${esc(sgn(D1.rend))}${D1.aprox?' (aproximado: algún valor se arrastra del cierre anterior)':''}</div>`:'';
+  const celda=(v,cl)=>`<td style="padding:5px 8px;text-align:right;white-space:nowrap${cl?`;color:${cc(v)}`:''}">`;
+  const tb=(R.tabla&&R.tabla.length)?`<h3 style="margin:20px 0 6px;font-size:15px">Comparación con el cierre anterior${R.anterior?` (${esc(fmtFecha(R.anterior))})`:''}</h3>
+    <table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px"><tr style="color:#6b7280;font-size:11.5px"><td style="padding:4px 8px"></td><td style="padding:4px 8px;text-align:right">Ahora</td><td style="padding:4px 8px;text-align:right">Antes</td><td style="padding:4px 8px;text-align:right">Cambio</td><td style="padding:4px 8px;text-align:right">%</td></tr>`+
+    R.tabla.map(f=>`<tr style="border-top:1px solid rgba(128,128,128,.25)${f.flujo?';background:rgba(128,128,128,.07)':''}"><td style="padding:5px 8px">${esc(f.l)}</td>${celda(0)}${esc(eur.format(f.ahora))}</td>${celda(0)}${esc(eur.format(f.antes))}</td>${celda(f.delta,1)}<b>${esc(sgn(f.delta))}</b></td>${celda(f.delta,1)}${esc(f.pct==null?'–':pct(f.pct))}</td></tr>`).join('')+
+    `</table><div style="font-size:11.5px;color:#6b7280;margin:4px 8px 0">En «Ahorro» e «Inversiones» se compara el mes con el mes anterior; en el resto, el saldo con el del cierre anterior (incluye lo que hayas aportado).</div>`:'';
   const sc=R.secciones.map(s=>`<h3 style="margin:20px 0 6px;font-size:15px">${esc(s.titulo)}</h3>`+s.items.map(x=>`<div style="margin:5px 0;font-size:13.5px;line-height:1.45;padding-left:6px;border-left:3px solid ${RC_COL[x.nivel]}">${RC_ICO[x.nivel]} ${esc(x.txt)}</div>`).join('')).join('');
   return `<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif"><h2 style="margin:0;font-size:19px">Resumen del cierre de ${esc(fmtMesL(R.mes))}</h2>
     <div style="font-size:12.5px;color:#6b7280;margin:2px 0 12px">Cierre del ${esc(fmtFecha(R.fecha))}${R.anterior?` · comparado con el del ${esc(fmtFecha(R.anterior))}`:''}</div>
-    <table role="presentation" style="width:100%;border-collapse:separate;border-spacing:6px"><tr>${kp}</tr></table>${dsb}${sc}
+    <table role="presentation" style="width:100%;border-collapse:separate;border-spacing:6px"><tr>${kp}</tr></table>${dsb}${tb}${sc}
     <p style="font-size:11.5px;color:#6b7280;margin:18px 0 0">Mi Patrimonio · Resumen generado automáticamente con tus datos. Explica y cuantifica; la decisión es tuya y no es asesoramiento financiero.</p></div>`;
 }
 function resumenCierreTexto(R){
   const ic={ok:'[ok]',vigilar:'[vigilar]',actuar:'[revisar]','':'-'};
-  return [`Resumen del cierre de ${fmtMesL(R.mes)} (${fmtFecha(R.fecha)})`,'',...R.kpis.map(k=>`${k.l}: ${k.v} · ${k.sub||''}`),...(R.desglose?['',`AHORRO: ${sgn(R.desglose.ahorro)} | INVERSIONES: ${sgn(R.desglose.rend)} (cambio del patrimonio sin plan: ${sgn(R.desglose.delta)})`]:[]),
+  return [`Resumen del cierre de ${fmtMesL(R.mes)} (${fmtFecha(R.fecha)})`,'',...R.kpis.map(k=>`${k.l}: ${k.v} · ${k.sub||''}`),...(R.tabla&&R.tabla.length?['','COMPARACIÓN CON EL CIERRE ANTERIOR (ahora | antes | cambio)',...R.tabla.map(f=>`- ${f.l}: ${eur.format(f.ahora)} | ${eur.format(f.antes)} | ${sgn(f.delta)}${f.pct==null?'':' ('+pct(f.pct)+')'}`)]:[]),...(R.desglose?['',`AHORRO: ${sgn(R.desglose.ahorro)} | INVERSIONES: ${sgn(R.desglose.rend)} (cambio del patrimonio sin plan: ${sgn(R.desglose.delta)})`]:[]),
     ...R.secciones.flatMap(s=>['',s.titulo.toUpperCase(),...s.items.map(x=>`${ic[x.nivel]} ${x.txt}`)])].join('\n');
 }
 function mostrarResumenCierre(id){
