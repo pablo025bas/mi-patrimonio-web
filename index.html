@@ -342,7 +342,7 @@ nav .ti{display:none}nav .s{display:none}
       <div id="resVales"></div>
       <div class="grid two" style="margin-bottom:14px">
         <div class="card">
-          <div class="cardhead"><h2 id="chTotalTitle">Evolución del patrimonio</h2><div class="seg" id="realSeg" title="Muestra también el patrimonio ajustado a la inflación, en euros de hoy"><button data-real="1">€ constantes</button></div><div class="seg" id="rangeSeg"><button data-r="12">1 año</button><button data-r="36">3 años</button><button data-r="0" aria-pressed="true">Todo</button></div></div>
+          <div class="cardhead"><h2 id="chTotalTitle">Evolución del patrimonio</h2><div class="seg" id="vistaSeg" title="Líneas: evolución. Barras: cada mes = patrimonio del mes anterior + ahorro/gasto + inversiones"><button data-v="lineas">Líneas</button><button data-v="barras">Barras apiladas</button></div><div class="seg" id="realSeg" title="Muestra también el patrimonio ajustado a la inflación, en euros de hoy"><button data-real="1">€ constantes</button></div><div class="seg" id="rangeSeg"><button data-r="12">1 año</button><button data-r="36">3 años</button><button data-r="0" aria-pressed="true">Todo</button></div></div>
           <div class="legend" id="lgTotal"></div>
           <div class="chart" id="chTotal"></div>
         </div>
@@ -364,6 +364,11 @@ nav .ti{display:none}nav .s{display:none}
         </div>
       </div>
       <div class="card" id="rentCard" style="margin-bottom:14px"></div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="cardhead"><h2>Histórico mensual: ahorro/gasto e inversiones</h2><span class="muted" style="font-size:12px" id="histNote"></span></div>
+        <div class="tablewrap"><table id="histTable"></table></div>
+        <p class="muted" style="font-size:12px;margin:8px 0 0">Cada mes: patrimonio del cierre anterior + ahorro/gasto + inversiones = patrimonio del cierre. Inversiones es lo que han ganado o perdido tus inversiones (descontadas las aportaciones); ahorro/gasto es el resto del cambio. Sin aportaciones registradas no se puede separar.</p>
+      </div>
       <div class="card">
         <div class="cardhead"><h2>Detalle por cuenta</h2><span class="muted" style="font-size:12px" id="detNote"></span></div>
         <div class="tablewrap"><table id="detTable"></table></div>
@@ -690,7 +695,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='62f20434';
+const VERSION='d7e341c0';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -1262,16 +1267,19 @@ function timeChart(host,{x,series,mode='line',height=260,labels=[],tipExtra,yfmt
   if(mode==='stack'||mode==='sbar'){
     for(let i=0;i<n;i++){ let acc=0; const col=[]; for(const s of series){ const v=Math.max(0,s.vals[i]||0); col.push([acc,acc+v]); acc+=v; } stacks.push(col); hi=Math.max(hi,acc); } lo=0;
     if(linea) for(const v of linea.vals) if(v!=null){ lo=Math.min(lo,v); hi=Math.max(hi,v); }
+  } else if(mode==='sstack'){   // barras apiladas con signo: lo positivo sube desde 0 y lo negativo baja
+    lo=0; hi=0;
+    for(let i=0;i<n;i++){ let p=0,q=0; const col=[]; for(const s of series){ const v=s.vals[i]||0; if(v>=0){ col.push([p,p+v]); p+=v; } else { col.push([q+v,q]); q+=v; } } stacks.push(col); hi=Math.max(hi,p); lo=Math.min(lo,q); }
   } else { for(const s of series) for(const v of s.vals) if(v!=null){ lo=Math.min(lo,v); hi=Math.max(hi,v); } if(mode==='bar'){lo=Math.min(lo,0);hi=Math.max(hi,0);} else { const pad=(hi-lo)*.08||1; lo=lo<0?lo-pad:Math.max(0,lo-pad); hi+=pad*.3; } }
   const ticks=niceTicks(lo,hi); const y0=ticks[0], y1=ticks[ticks.length-1];
   const Y=v=>m.t+ih-(v-y0)/(y1-y0)*ih;
   // dominio X
   const ts=x.map(f=>toDate(f).getTime()), tmin=ts[0], tmax=ts[n-1];
   const band=iw/n;
-  const X= mode==='bar'||mode==='sbar' ? i=>m.l+band*(i+.5) : i=>m.l+(tmax===tmin?iw/2:(ts[i]-tmin)/(tmax-tmin)*iw);
+  const X= mode==='bar'||mode==='sbar'||mode==='sstack' ? i=>m.l+band*(i+.5) : i=>m.l+(tmax===tmin?iw/2:(ts[i]-tmin)/(tmax-tmin)*iw);
   // grid
   const g=svgEl('g',{},svg);
-  for(const t of ticks){ svgEl('line',{x1:m.l,x2:m.l+iw,y1:Y(t),y2:Y(t),stroke:t===0&&(mode==='bar'||mode==='sbar'||lo<0)?css('--muted'):css('--grid'),'stroke-width':1},g); const tx=svgEl('text',{x:m.l-8,y:Y(t)+4,'text-anchor':'end',class:'ax num'},g); tx.textContent=yfmt(t); }
+  for(const t of ticks){ svgEl('line',{x1:m.l,x2:m.l+iw,y1:Y(t),y2:Y(t),stroke:t===0&&(mode==='bar'||mode==='sbar'||mode==='sstack'||lo<0)?css('--muted'):css('--grid'),'stroke-width':1},g); const tx=svgEl('text',{x:m.l-8,y:Y(t)+4,'text-anchor':'end',class:'ax num'},g); tx.textContent=yfmt(t); }
   // eje X: etiquetas de año / mes
   const years=[...new Set(x.map(f=>f.slice(0,4)))];
   const byMonth = years.length<=2;
@@ -1300,7 +1308,7 @@ function timeChart(host,{x,series,mode='line',height=260,labels=[],tipExtra,yfmt
       for(let i=n-1;i>=0;i--){ bot+='L'+X(i).toFixed(1)+','+Y(stacks[i][k][0]).toFixed(1); }
       svgEl('path',{d:top+bot+'Z',fill:s.color,'fill-opacity':.88,stroke:css('--surface'),'stroke-width':1},svg);
     });
-  } else if(mode==='sbar'){
+  } else if(mode==='sbar'||mode==='sstack'){
     const bw=Math.max(2,Math.min(26,band*.62));
     for(let i=0;i<n;i++) series.forEach((s,k)=>{ const [a,b]=stacks[i][k]; if(b-a<=0) return; svgEl('rect',{x:X(i)-bw/2,y:Y(b),width:bw,height:Math.max(1,Y(a)-Y(b)),fill:s.color,stroke:css('--surface'),'stroke-width':.5},svg); });
     if(linea){ let d=''; linea.vals.forEach((v,i)=>{ if(v==null) return; d+=(d?'L':'M')+X(i).toFixed(1)+','+Y(v).toFixed(1); }); svgEl('path',{d,fill:'none',stroke:linea.color,'stroke-width':2,'stroke-linejoin':'round'},svg); linea.vals.forEach((v,i)=>{ if(v!=null) svgEl('circle',{cx:X(i),cy:Y(v),r:3,fill:linea.color},svg); }); }
@@ -1325,11 +1333,11 @@ function timeChart(host,{x,series,mode='line',height=260,labels=[],tipExtra,yfmt
   const move=ev=>{
     const rc=svg.getBoundingClientRect(); const px=(ev.clientX-rc.left)*W/rc.width; const i=pick(px);
     cross.setAttribute('x1',X(i)); cross.setAttribute('x2',X(i)); cross.setAttribute('visibility','visible');
-    series.forEach((s,k)=>{ const v=mode==='stack'?stacks[i][k][1]:s.vals[i]; if(mode==='bar'||mode==='sbar'||v==null){dots[k].setAttribute('visibility','hidden');return;} dots[k].setAttribute('cx',X(i)); dots[k].setAttribute('cy',Y(v)); dots[k].setAttribute('visibility','visible'); });
+    series.forEach((s,k)=>{ const v=mode==='stack'?stacks[i][k][1]:s.vals[i]; if(mode==='bar'||mode==='sbar'||mode==='sstack'||v==null){dots[k].setAttribute('visibility','hidden');return;} dots[k].setAttribute('cx',X(i)); dots[k].setAttribute('cy',Y(v)); dots[k].setAttribute('visibility','visible'); });
     let h=`<div class="t">${esc(labels[i]||fmtFecha(x[i]))}</div>`;
-    const rows = mode==='stack'||mode==='sbar' ? [...series].reverse() : series;
+    const rows = mode==='stack'||mode==='sbar'||mode==='sstack' ? [...series].reverse() : series;
     if(linea&&linea.vals[i]!=null) h+=`<div class="r"><span><i style="background:${linea.color}"></i>${esc(linea.name)}</span><b class="num">${sgn(linea.vals[i])}</b></div>`;
-    rows.forEach(s=>{ const v=s.vals[i]; if(v==null||((mode==='stack'||mode==='sbar')&&!v)) return; h+=`<div class="r"><span><i style="background:${mode==='bar'?(v>=0?s.color:s.colorNeg):s.color}"></i>${esc(s.name)}</span><b class="num">${mode==='bar'?sgn(v):vfmt(v)}</b></div>`; });
+    rows.forEach(s=>{ const v=s.vals[i]; if(v==null||((mode==='stack'||mode==='sbar'||mode==='sstack')&&!v)) return; h+=`<div class="r"><span><i style="background:${mode==='bar'?(v>=0?s.color:s.colorNeg):s.color}"></i>${esc(s.name)}</span><b class="num">${mode==='bar'||s.signed?sgn(v):vfmt(v)}</b></div>`; });
     if(tipExtra) h+=tipExtra(i);
     tip.innerHTML=h; tip.style.display='block';
     const tw=tip.offsetWidth, sx=X(i)*rc.width/W;
@@ -1472,10 +1480,29 @@ function ritmoChart(host,d){
 let rango = +(ls.get('rango')??0);
 let conPP = ls.get('conPP')!=='0';
 let real = ls.get('real')==='1';
+let vistaTot = ls.get('vistaTot')==='barras' ? 'barras' : 'lineas';
+// Por cada cierre desde el segundo: patrimonio anterior, ahorro/gasto e inversiones (ganancia de mercado = valor nuevo − anterior − aportado)
+function histMensual(S){
+  const ents=entidadesInversion().filter(e=>conPP||e.cuentas.some(c=>INVERSION.has(c.tipo))), out=[];
+  for(let i=1;i<S.length;i++){
+    const o=S[i], P=S[i-1], r=o.r, p=P.r, V=s=>conPP?s.total:s.sinPP;
+    let rend=0, hay=false;
+    for(const e of ents){
+      const v0=saldoEnt(p,e), v1=saldoEnt(r,e);
+      const a=r.aportes&&r.aportes[e.entidad]!=null?r.aportes[e.entidad]:(calcAporte(e.entidad,p.fecha,r.fecha)||{}).v;
+      if(a!=null) hay=true;
+      if(!v0&&!v1&&!a) continue;
+      rend+=v1-v0-(a||0);
+    }
+    const delta=V(o)-V(P);
+    out.push({o,P,base:V(P),delta,rend:hay?rend:null,ahorro:hay?delta-rend:null});
+  }
+  return out;
+}
 function renderResumen(){
   const S=serie();
   $$('#ppSeg button').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.pp==='1')===conPP));
-  if(!S.length){ $('#resTitle').textContent='Resumen'; $('#resSub').textContent='Aún no hay cierres. Crea el primero en "Nuevo cierre".'; $('#kpis').innerHTML=''; ['#chTotal','#chStack','#chDelta','#dist','#invSplit','#detTable','#lgTotal','#lgStack'].forEach(s=>$(s).innerHTML=''); return; }
+  if(!S.length){ $('#resTitle').textContent='Resumen'; $('#resSub').textContent='Aún no hay cierres. Crea el primero en "Nuevo cierre".'; $('#kpis').innerHTML=''; ['#chTotal','#chStack','#chDelta','#dist','#invSplit','#detTable','#lgTotal','#lgStack','#histTable'].forEach(s=>$(s).innerHTML=''); return; }
   const L=S[S.length-1], P=S.length>1?S[S.length-2]:null;
   // Medida elegida: con o sin plan de pensiones
   const V=s=>conPP?s.total:s.sinPP, dV=s=>conPP?s.deltaTot:s.delta;
@@ -1507,8 +1534,26 @@ function renderResumen(){
     {name:'Plan de pensiones',color:css('--s5'),vals:SR.map(s=>s.tipos.pension||0)},
   ];
   if(real){ const inf=(D.ajustes.inflacion||0)/100, tL=toDate(L.r.fecha).getTime(); serTot.push({name:'Patrimonio '+nomV+' en euros de hoy',color:css('--s4'),vals:SR.map(s=>V(s)*Math.pow(1+inf,(tL-toDate(s.r.fecha).getTime())/(365.25*864e5)))}); }
-  legend($('#lgTotal'),serTot,true);
-  timeChart($('#chTotal'),{x,series:serTot,labels,height:270});
+  $$('#vistaSeg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===vistaTot));
+  const H=histMensual(S), HR=H.filter(h=>toDate(h.o.r.fecha).getTime()>=desde);
+  if(vistaTot==='barras' && HR.length){
+    $('#chTotalTitle').textContent='Cambio del patrimonio cada mes: ahorro/gasto e inversiones';
+    const sB=[{name:'Ahorro / gasto del mes',color:css('--s2'),signed:1,vals:HR.map(h=>h.ahorro==null?0:h.ahorro)},
+      {name:'Inversiones del mes',color:css('--s3'),signed:1,vals:HR.map(h=>h.rend==null?0:h.rend)}];
+    if(HR.some(h=>h.ahorro==null)) sB.push({name:'Cambio sin desglosar',color:css('--muted'),signed:1,vals:HR.map(h=>h.ahorro==null?h.delta:0)});
+    legend($('#lgTotal'),sB);
+    timeChart($('#chTotal'),{x:HR.map(h=>h.o.r.fecha),series:sB,mode:'sstack',labels:HR.map(h=>`${fmtFecha(h.o.r.fecha)} · cierre ${fmtMes(h.o.r.mes)}`),height:270,tipExtra:i=>`<div class="r" style="border-top:1px solid var(--border);margin-top:4px;padding-top:4px"><span>Variación total</span><b class="num">${sgn(HR[i].delta)}</b></div>`});
+  } else {
+    legend($('#lgTotal'),serTot,true);
+    timeChart($('#chTotal'),{x,series:serTot,labels,height:270});
+  }
+  // tabla histórica: todos los meses, el más reciente arriba
+  $('#histNote').textContent='últimos 6 cierres · '+nomV;
+  { const sg=(v,c)=>v==null?'<span class="muted">–</span>':`<span class="${cls(v)}">${sgn(v,eur2)}</span>`;
+    const H6=H.slice(-6);   // solo los últimos 6 cierres
+    const filas=[...H6].reverse().map(h=>`<tr><td>${fmtMesL(h.o.r.mes)}</td><td class="r num muted">${eur2.format(h.base)}</td><td class="r num">${sg(h.ahorro)}</td><td class="r num">${sg(h.rend)}</td><td class="r num">${sg(h.delta)}</td><td class="r num">${eur2.format(h.base+h.delta)}</td></tr>`).join('');
+    const ok=H6.filter(h=>h.ahorro!=null), tA=ok.reduce((a,h)=>a+h.ahorro,0), tR=ok.reduce((a,h)=>a+h.rend,0);
+    $('#histTable').innerHTML=H6.length?`<thead><tr><th>Mes (cierre)</th><th class="r">Patrimonio anterior</th><th class="r">Ahorro / gasto</th><th class="r">Inversiones</th><th class="r">Variación</th><th class="r">Patrimonio</th></tr></thead><tbody>${filas}<tr class="tot"><td>Total (${ok.length} ${ok.length===1?'mes':'meses'} desglosados)</td><td></td><td class="r num ${cls(tA)}">${sgn(tA,eur2)}</td><td class="r num ${cls(tR)}">${sgn(tR,eur2)}</td><td class="r num">${sgn(tA+tR,eur2)}</td><td></td></tr></tbody>`:'<tbody><tr><td class="muted">Hacen falta al menos dos cierres.</td></tr></tbody>'; }
   const tiposUsados=TIPOS.filter(t=>(conPP||t.id!=='pension') && SR.some(s=>(s.tipos[t.id]||0)>0));
   const sS=tiposUsados.map(t=>({name:t.nombre,color:css(t.c),vals:SR.map(s=>s.tipos[t.id]||0)}));
   legend($('#lgStack'),sS);
@@ -1547,6 +1592,7 @@ function renderResumen(){
   renderRent(); renderBanner();
 }
 $('#ppSeg').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; conPP=b.dataset.pp==='1'; ls.set('conPP',conPP?'1':'0'); renderResumen(); };
+$('#vistaSeg').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; vistaTot=b.dataset.v; ls.set('vistaTot',vistaTot); renderResumen(); };
 $('#realSeg').onclick=()=>{ real=!real; ls.set('real',real?'1':'0'); renderResumen(); };
 $('#rangeSeg').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; rango=+b.dataset.r; ls.set('rango',rango); renderResumen(); };
 
