@@ -657,16 +657,17 @@ nav .ti{display:none}nav .s{display:none}
 "use strict";
 /* ============ Constantes ============ */
 const TIPOS = [
-  {id:'liquidez',       nombre:'Liquidez',          c:'--s1'},
+  {id:'liquidez',       nombre:'Liquidez y renta fija', c:'--s1'},   // unifica cuentas, remuneradas y renta fija; el detalle va en la subcategoría de cada cuenta (SUBLIQ)
   {id:'renta_variable', nombre:'Renta variable',    c:'--s2'},
-  {id:'renta_fija',     nombre:'Renta fija / remunerada', c:'--s3'},
   {id:'cripto',         nombre:'Cripto',            c:'--s4'},
   {id:'pension',        nombre:'Plan de pensiones', c:'--s5'},
   {id:'beneficios',     nombre:'Beneficios empresa',c:'--s6'},
   {id:'deudas',         nombre:'Deudas / cobros',   c:'--s8'},
 ];
 const TIPO = Object.fromEntries(TIPOS.map(t=>[t.id,t]));
-const INVERSION = new Set(['renta_variable','renta_fija','cripto']);
+const SUBLIQ = {cuenta:'Cuentas',remunerada:'Remunerada',renta_fija:'Renta fija y depósitos'};   // subcategorías de la liquidez (campo «sub» de cada cuenta)
+function subLiqHTML(subs){ const e=Object.entries(subs||{}).filter(([,v])=>v); if(e.length<2) return ''; return `<div class="muted" style="font-size:12px;margin:-4px 0 6px 2px">${e.map(([k,v])=>`${SUBLIQ[k]||k} ${eur.format(v)}`).join(' · ')}</div>`; }
+const INVERSION = new Set(['renta_variable','cripto']);
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -689,7 +690,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='dd01f6cf';
+const VERSION='85b7c62c';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -866,6 +867,7 @@ function validate(d){
   const av=avisosCarga=[];
   const dedup=(arr,nombre)=>{ const vistos=new Set(); let n=0; const out=arr.filter(x=>{ if(!x || x.id==null) return true; if(vistos.has(x.id)){ n++; return false; } vistos.add(x.id); return true; }); if(n) av.push(n+' '+nombre+' duplicado(s) eliminado(s)'); return out; };
   d.cuentas=dedup(d.cuentas,'cuenta(s)'); d.registros=dedup(d.registros,'cierre(s)');
+  d.cuentas.forEach(c=>{ if(c && c.tipo==='renta_fija'){ c.tipo='liquidez'; if(!c.sub) c.sub='renta_fija'; } });   // la renta fija y las remuneradas son ahora parte de la liquidez
   const ids=new Set(d.cuentas.map(c=>c.id)); let rotos=0, huerfanos=0;
   d.registros.forEach(r=>{
     r.saldos=r.saldos||{}; if(!r.mes && typeof r.fecha==='string') r.mes=r.fecha.slice(0,7);
@@ -1214,10 +1216,11 @@ const regsOrd = () => [...D.registros].sort((a,b)=>a.fecha.localeCompare(b.fecha
 const cuentasOrd = () => [...D.cuentas].sort((a,b)=>a.orden-b.orden);
 const cuentaById = id => D.cuentas.find(c=>c.id===id);
 function totales(r){
-  const t={total:0,sinPP:0,inv:0,tipos:{}};
+  const t={total:0,sinPP:0,inv:0,tipos:{},subs:{}};
   for(const [id,v] of Object.entries(r.saldos)){
     const c=cuentaById(id); const tipo=c&&TIPO[c.tipo]?c.tipo:'liquidez';
     t.total+=v; t.tipos[tipo]=(t.tipos[tipo]||0)+v;
+    if(tipo==='liquidez'){ const s=(c&&c.sub)||'cuenta'; t.subs[s]=(t.subs[s]||0)+v; }
     if(tipo!=='pension') t.sinPP+=v;
     if(INVERSION.has(tipo)) t.inv+=v;
   }
@@ -1517,10 +1520,10 @@ function renderResumen(){
   const rows=TIPOS.filter(t=>L.tipos[t.id] && (conPP||t.id!=='pension')).map(t=>({t,v:L.tipos[t.id]})).sort((a,b)=>b.v-a.v);
   const tot=rows.filter(r=>r.v>0).reduce((a,r)=>a+r.v,0);
   const max=Math.max(...rows.map(r=>Math.abs(r.v)));
-  $('#dist').innerHTML=rows.map(({t,v})=>`<div class="row"><span>${t.nombre}</span><div class="track"><div class="fill" style="width:${Math.max(1,Math.abs(v)/max*100)}%;background:var(${t.c})"></div></div><span class="num" style="text-align:right">${eur.format(v)}<span class="pct">${v>0?pct(v/tot,0):''}</span></span></div>`).join('');
+  $('#dist').innerHTML=rows.map(({t,v})=>`<div class="row"><span>${t.nombre}</span><div class="track"><div class="fill" style="width:${Math.max(1,Math.abs(v)/max*100)}%;background:var(${t.c})"></div></div><span class="num" style="text-align:right">${eur.format(v)}<span class="pct">${v>0?pct(v/tot,0):''}</span></span></div>${t.id==='liquidez'?subLiqHTML(L.subs):''}`).join('');
   $('#distNote').textContent='sobre '+eur.format(V(L));
-  const rv=L.tipos.renta_variable||0, rf=L.tipos.renta_fija||0, cr=L.tipos.cripto||0;
-  $('#invSplit').innerHTML = L.inv ? `<div class="muted" style="font-size:12.5px;margin-bottom:6px">Reparto de la cartera invertida (${eur.format(L.inv)}, sin el plan)</div><div style="display:flex;height:10px;border-radius:4px;overflow:hidden;gap:2px">${[['renta_variable',rv],['renta_fija',rf],['cripto',cr]].filter(a=>a[1]>0).map(([id,v])=>`<div title="${TIPO[id].nombre}: ${pct(v/L.inv)}" style="flex:${v};background:var(${TIPO[id].c})"></div>`).join('')}</div><div class="legend" style="margin-top:8px">${[['renta_variable',rv],['renta_fija',rf],['cripto',cr]].filter(a=>a[1]>0).map(([id,v])=>`<span><i style="background:var(${TIPO[id].c})"></i>${TIPO[id].nombre} <b class="num" style="color:var(--text)">${pct(v/L.inv,0)}</b></span>`).join('')}</div>` : '';
+  const rv=L.tipos.renta_variable||0, cr=L.tipos.cripto||0;
+  $('#invSplit').innerHTML = L.inv ? `<div class="muted" style="font-size:12.5px;margin-bottom:6px">Reparto de la cartera invertida (${eur.format(L.inv)}, sin el plan)</div><div style="display:flex;height:10px;border-radius:4px;overflow:hidden;gap:2px">${[['renta_variable',rv],['cripto',cr]].filter(a=>a[1]>0).map(([id,v])=>`<div title="${TIPO[id].nombre}: ${pct(v/L.inv)}" style="flex:${v};background:var(${TIPO[id].c})"></div>`).join('')}</div><div class="legend" style="margin-top:8px">${[['renta_variable',rv],['cripto',cr]].filter(a=>a[1]>0).map(([id,v])=>`<span><i style="background:var(${TIPO[id].c})"></i>${TIPO[id].nombre} <b class="num" style="color:var(--text)">${pct(v/L.inv,0)}</b></span>`).join('')}</div>` : '';
   // detalle por cuenta
   const ids=new Set([...Object.keys(L.r.saldos),...(P?Object.keys(P.r.saldos):[])]);
   const cs=cuentasOrd().filter(c=>ids.has(c.id) && (conPP||c.tipo!=='pension'));
@@ -1665,7 +1668,7 @@ function renderCuentas(){
     cs.map((c,i)=>`<tr data-id="${c.id}" class="${c.activa?'':'muted'}"><td><button class="btn sm" data-mv="-1" ${i?'':'disabled'} aria-label="Subir">↑</button> <button class="btn sm" data-mv="1" ${i<cs.length-1?'':'disabled'} aria-label="Bajar">↓</button></td>
       <td style="white-space:nowrap">${logo(c.entidad)}<input data-f="entidad" value="${esc(c.entidad)}" list="entList" style="border:1px solid var(--border);border-radius:6px;padding:4px 6px;background:var(--bg);width:140px"></td>
       <td><input data-f="nombre" value="${esc(c.nombre)}" style="border:1px solid var(--border);border-radius:6px;padding:4px 6px;background:var(--bg);width:170px"></td>
-      <td><select data-f="tipo" style="border:1px solid var(--border);border-radius:6px;padding:4px 6px;background:var(--bg)">${TIPOS.map(t=>`<option value="${t.id}" ${t.id===c.tipo?'selected':''}>${t.nombre}</option>`).join('')}</select></td>
+      <td><select data-f="tipo" style="border:1px solid var(--border);border-radius:6px;padding:4px 6px;background:var(--bg)">${TIPOS.map(t=>`<option value="${t.id}" ${t.id===c.tipo?'selected':''}>${t.nombre}</option>`).join('')}</select>${c.tipo==='liquidez'?` <select data-f="sub" title="Subcategoría" style="border:1px solid var(--border);border-radius:6px;padding:4px 6px;background:var(--bg)">${Object.entries(SUBLIQ).map(([k,n])=>`<option value="${k}" ${(c.sub||'cuenta')===k?'selected':''}>${n}</option>`).join('')}</select>`:''}</td>
       <td>${LOGOS[norm(c.entidad).trim()]?'<span class="muted" style="font-size:12px">incluido</span>':`<input data-f="web" value="${esc((D.ajustes.logos?.[c.entidad]||'').replace(/^https:\/\/icons\.duckduckgo\.com\/ip3\/|\.ico$/g,''))}" placeholder="p. ej. ing.es" style="border:1px solid var(--border);border-radius:6px;padding:4px 6px;background:var(--bg);width:110px" aria-label="Web de ${esc(c.entidad)}">`}</td>
       <td><input type="checkbox" data-f="activa" ${c.activa?'checked':''}></td>
       <td class="r num">${uso(c.id)}</td>
@@ -2956,7 +2959,8 @@ $('#apFileInput').onchange=async e=>{ const f=e.target.files[0]; e.target.value=
 /* ============ Ajustes, aportaciones, objetivos y automatismos ============ */
 function ensureExtras(d){
   const a = d.ajustes = d.ajustes || {};
-  if(!a.reparto) a.reparto={liquidez:10,renta_variable:70,renta_fija:15,cripto:5};
+  if(!a.reparto) a.reparto={liquidez:25,renta_variable:70,cripto:5};
+  if('renta_fija' in a.reparto){ a.reparto.liquidez=(+a.reparto.liquidez||0)+(+a.reparto.renta_fija||0); delete a.reparto.renta_fija; }   // el objetivo de renta fija se suma al de liquidez
   if(a.colchonMeses==null) a.colchonMeses=6;
   if(!a.presupuestos) a.presupuestos={};
   if(a.recordatorioDia==null) a.recordatorioDia=25;
@@ -2973,8 +2977,8 @@ function ensureExtras(d){
   if(!Array.isArray(d.vales)) d.vales=[];               // vales, tarjetas regalo, cupones y lotería, ver «Vales y tarjetas regalo» en Objetivos
   if(!Array.isArray(d.inversiones)) d.inversiones=[];   // cierres de inversiones (posiciones por broker), ver «Inversiones»
 }
-const TIPOS_REPARTO=['liquidez','renta_variable','renta_fija','cripto'];
-const TIPOS_INV_ENT=['renta_variable','renta_fija','cripto','pension'];
+const TIPOS_REPARTO=['liquidez','renta_variable','cripto'];
+const TIPOS_INV_ENT=['renta_variable','cripto','pension'];
 const numIn = (v,d=0) => { const x=parseExpr(v); return x==null||isNaN(x)?d:x; };
 
 /* ----- Aportaciones y rentabilidad ----- */
@@ -3273,9 +3277,10 @@ function resumenCierre(id){
     const DSp=i>=2?desgloseCierre(S,i-1,false):null;
     tabla.push(fila('Patrimonio sin plan',o.sinPP,P.sinPP));
     if(DS&&DS.hay&&DSp&&DSp.hay){ tabla.push(fila('Ahorro del mes',DS.ahorro,DSp.ahorro,true)); tabla.push(fila('Inversiones (ganancia o pérdida del mes)',DS.rend,DSp.rend,true)); }
-    for(const k of ['liquidez','renta_variable','renta_fija','cripto','pension','beneficios','deudas']){
+    for(const k of ['liquidez','renta_variable','cripto','pension','beneficios','deudas']){
       const a=o.tipos[k]||0, b=P.tipos[k]||0; if(['pension','beneficios','deudas'].includes(k)&&!a&&!b) continue;
       tabla.push(fila(TIPO[k].nombre,a,b));
+      if(k==='liquidez' && new Set([...Object.keys(o.subs),...Object.keys(P.subs)]).size>1) for(const s of Object.keys(SUBLIQ)){ const a2=o.subs[s]||0, b2=P.subs[s]||0; if(a2||b2) tabla.push({...fila('· '+SUBLIQ[s],a2,b2),sub:true}); }
     }
   }
   const L1=[];
@@ -3355,7 +3360,7 @@ function resumenCierreHTML(R){
   const celda=(v,cl)=>`<td style="padding:5px 8px;text-align:right;white-space:nowrap${cl?`;color:${cc(v)}`:''}">`;
   const tb=(R.tabla&&R.tabla.length)?`<h3 style="margin:20px 0 6px;font-size:15px">Comparación con el cierre anterior${R.anterior?` (${esc(fmtFecha(R.anterior))})`:''}</h3>
     <table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px"><tr style="color:#6b7280;font-size:11.5px"><td style="padding:4px 8px"></td><td style="padding:4px 8px;text-align:right">Ahora</td><td style="padding:4px 8px;text-align:right">Antes</td><td style="padding:4px 8px;text-align:right">Cambio</td><td style="padding:4px 8px;text-align:right">%</td></tr>`+
-    R.tabla.map(f=>`<tr style="border-top:1px solid rgba(128,128,128,.25)${f.flujo?';background:rgba(128,128,128,.07)':''}"><td style="padding:5px 8px">${esc(f.l)}</td>${celda(0)}${esc(eur.format(f.ahora))}</td>${celda(0)}${esc(eur.format(f.antes))}</td>${celda(f.delta,1)}<b>${esc(sgn(f.delta))}</b></td>${celda(f.delta,1)}${esc(f.pct==null?'–':pct(f.pct))}</td></tr>`).join('')+
+    R.tabla.map(f=>`<tr style="border-top:1px solid rgba(128,128,128,.25)${f.flujo?';background:rgba(128,128,128,.07)':''}"><td style="padding:5px 8px${f.sub?';padding-left:20px;color:#6b7280;font-size:12px':''}">${esc(f.l)}</td>${celda(0)}${esc(eur.format(f.ahora))}</td>${celda(0)}${esc(eur.format(f.antes))}</td>${celda(f.delta,1)}<b>${esc(sgn(f.delta))}</b></td>${celda(f.delta,1)}${esc(f.pct==null?'–':pct(f.pct))}</td></tr>`).join('')+
     `</table><div style="font-size:11.5px;color:#6b7280;margin:4px 8px 0">En «Ahorro» e «Inversiones» se compara el mes con el mes anterior; en el resto, el saldo con el del cierre anterior (incluye lo que hayas aportado).</div>`:'';
   const tb2=(R.brokers&&R.brokers.length)?`<h3 style="margin:20px 0 6px;font-size:15px">Por broker: cuánto es aportación y cuánto mercado</h3>
     <table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px"><tr style="color:#6b7280;font-size:11.5px"><td style="padding:4px 8px"></td><td style="padding:4px 8px;text-align:right">Ahora</td><td style="padding:4px 8px;text-align:right">Antes</td><td style="padding:4px 8px;text-align:right">Cambio</td><td style="padding:4px 8px;text-align:right">Aportado</td><td style="padding:4px 8px;text-align:right">Mercado</td></tr>`+
@@ -4114,7 +4119,7 @@ function datosDemo(){
   const meses=[]; for(let i=24;i>=1;i--){ const d=new Date(t.getFullYear(),t.getMonth()-i,1); meses.push(d.getFullYear()+'-'+pad(d.getMonth()+1)); }
   const cuentas=[
     {id:'d1',nombre:'Cuenta nómina',entidad:'Banco Demo',tipo:'liquidez',activa:true,orden:1},
-    {id:'d2',nombre:'Cuenta ahorro',entidad:'Banco Demo',tipo:'renta_fija',activa:true,orden:2},
+    {id:'d2',nombre:'Cuenta ahorro',entidad:'Banco Demo',tipo:'liquidez',sub:'remunerada',activa:true,orden:2},
     {id:'d3',nombre:'Fondos y acciones',entidad:'Broker Demo',tipo:'renta_variable',activa:true,orden:3},
     {id:'d4',nombre:'Cripto',entidad:'Cripto Demo',tipo:'cripto',activa:true,orden:4},
     {id:'d5',nombre:'Plan de pensiones',entidad:'Pensiones Demo',tipo:'pension',activa:true,orden:5},
@@ -4760,7 +4765,7 @@ function invChequeos({s,t,fichas,F,hist,remu}){
   const S=serie(), L=S.find(x=>x.r.mes===s.mes)||S.at(-1), infl=(D.ajustes.inflacion??2.5)/100, R=L?repartoEstado(L):null;
   // el monetario va en tus cuentas de fondos (renta variable en el cierre de patrimonio), pero es renta fija a corto plazo
   const monR=R?Math.min(t.activos.monetario||0,R.vals.renta_variable):0;
-  if(monR){ R.vals.renta_variable-=monR; R.vals.renta_fija+=monR; TIPOS_REPARTO.forEach(k=>R.des[k]=R.vals[k]-R.T*(R.w[k]||0)/100); }
+  if(monR){ R.vals.renta_variable-=monR; R.vals.liquidez+=monR; TIPOS_REPARTO.forEach(k=>R.des[k]=R.vals[k]-R.T*(R.w[k]||0)/100); }
   const p0=v=>pct(v,0), meses=n=>nf2.format(Math.round(n*10)/10);
   // colchón
   const c=L?colchonEstado(L):null;
