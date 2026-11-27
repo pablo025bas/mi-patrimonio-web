@@ -695,7 +695,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='d7e341c0';
+const VERSION='ca6c315b';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -1562,7 +1562,13 @@ function renderResumen(){
   $('#deltaNote').textContent=nomV;
   timeChart($('#chDelta'),{x:SD.map(s=>s.r.fecha),series:[{name:'Variación',color:css('--div-pos'),colorNeg:css('--div-neg'),vals:SD.map(dV)}],mode:'bar',labels:SD.map(s=>`${fmtFecha(s.r.fecha)} · cierre ${fmtMes(s.r.mes)}`),height:250,tipExtra:i=>{ const pv=V(SD[i])-dV(SD[i]); return `<div class="r"><span>En %</span><b class="num">${pct(pv?dV(SD[i])/pv:null)}</b></div>`; }});
   // distribución
-  const rows=TIPOS.filter(t=>L.tipos[t.id] && (conPP||t.id!=='pension')).map(t=>({t,v:L.tipos[t.id]})).sort((a,b)=>b.v-a.v);
+  const rows=TIPOS.filter(t=>L.tipos[t.id] && (conPP||t.id!=='pension')).map(t=>({t,v:L.tipos[t.id]}));
+  // El oro vive dentro de la renta variable de los brokers: se separa con el cierre de inversiones del mismo mes
+  { const inv=(D.inversiones||[]).find(s=>s.mes===L.r.mes);
+    const oro=inv?inv.brokers.reduce((a,b)=>a+(b.posiciones||[]).filter(p=>invActivo(p)==='oro').reduce((s,p)=>s+(p.valorEur||0),0),0):0;
+    const rvR=rows.find(r=>r.t.id==='renta_variable');
+    if(oro>0 && rvR && rvR.v>=oro){ rvR.v-=oro; rows.push({t:{id:'oro',nombre:'Oro',c:'--s7'},v:oro}); } }
+  rows.sort((a,b)=>b.v-a.v);
   const tot=rows.filter(r=>r.v>0).reduce((a,r)=>a+r.v,0);
   const max=Math.max(...rows.map(r=>Math.abs(r.v)));
   $('#dist').innerHTML=rows.map(({t,v})=>`<div class="row"><span>${t.nombre}</span><div class="track"><div class="fill" style="width:${Math.max(1,Math.abs(v)/max*100)}%;background:var(${t.c})"></div></div><span class="num" style="text-align:right">${eur.format(v)}<span class="pct">${v>0?pct(v/tot,0):''}</span></span></div>${t.id==='liquidez'?subLiqHTML(L.subs):''}`).join('');
