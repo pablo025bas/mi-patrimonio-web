@@ -690,7 +690,7 @@ const fmtFecha = f => { const [y,m,d]=f.split('-'); return `${+d} ${MESES[+m-1]}
 const toDate = f => new Date(f+'T12:00:00');
 const hoy = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 // La pone automatico/publicar_web.py al publicar; en local es 'dev'
-const VERSION='85b7c62c';
+const VERSION='62f20434';
 function toast(msg,ms=2600){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),ms); }
 // Último refresh: al abrir la app y cada vez que se traen datos nuevos o se comprueba OneDrive (se muestra al tocar el logo)
 let ultimoRefresh=Date.now();
@@ -3309,10 +3309,13 @@ function resumenCierre(id){
   }
   add('Gastos del periodo',L2);
   // 3) Alertas
-  const al=[], Rr=repartoEstado(o), c=colchonEstado(o);
+  const al=[], Rr=repartoEstado(o), c=colchonEstado(o), s=(D.inversiones||[]).find(x=>x.mes===r.mes);
+  // como en los chequeos de Inversiones: el fondo monetario está en tus cuentas de fondos (renta variable en el cierre), pero es liquidez
+  const mon=s?(s.brokers||[]).reduce((a,b)=>a+(b.posiciones||[]).filter(p=>p.activo==='monetario').reduce((x,p)=>x+p.valorEur,0),0):0, monR=Math.min(mon,Rr.vals.renta_variable);
+  if(monR){ Rr.vals.renta_variable-=monR; Rr.vals.liquidez+=monR; Rr.T=Object.values(Rr.vals).reduce((x,y)=>x+y,0); }
   if(Rr.T>0) for(const t of TIPOS_REPARTO){
     const act=Rr.vals[t]/Rr.T*100, obj=+Rr.w[t]||0, d=act-obj;
-    if(Math.abs(d)>=5) al.push(it(`${TIPO[t].nombre}: ${pct(act/100,0)} del reparto frente a un objetivo del ${nf2.format(obj)} % (${d>0?'por encima':'por debajo'} en ${nf2.format(Math.round(Math.abs(d)*10)/10)} puntos).`,Math.abs(d)>=10?'actuar':'vigilar'));
+    if(Math.abs(d)>=5) al.push(it(`${TIPO[t].nombre}: ${pct(act/100,0)} del reparto frente a un objetivo del ${nf2.format(obj)} % (${d>0?'por encima':'por debajo'} en ${nf2.format(Math.round(Math.abs(d)*10)/10)} puntos${monR&&t==='liquidez'?`; incluye ${eur.format(monR)} de fondo monetario`:''}).`,Math.abs(d)>=10?'actuar':'vigilar'));
   }
   if(c.gasto){
     const m=Math.round(c.meses*10)/10;
@@ -3320,7 +3323,6 @@ function resumenCierre(id){
     else if(c.meses<c.obj) al.push(it(`Colchón de emergencia: ${nf2.format(m)} meses de gastos; tu objetivo son ${nf2.format(c.obj)}. Faltan ${eur.format(-c.dif)}.`,'vigilar'));
     else if(c.dif>0 && o.sinPP && c.dif/o.sinPP>=.1) al.push(it(`Tienes ${eur.format(c.dif)} de liquidez por encima de tu colchón (${nf2.format(c.obj)} meses). Si no tiene un uso previsto, decide cuánto quieres invertir y a qué ritmo.`,'vigilar'));
   }
-  const s=(D.inversiones||[]).find(x=>x.mes===r.mes);
   if(s){
     const pos=[]; (s.brokers||[]).forEach(b=>(b.posiciones||[]).forEach(p=>pos.push({...p,b:b.entidad})));
     const perd=pos.filter(p=>p.costeEur>0&&p.valorEur/p.costeEur-1<=-.15).sort((a,b)=>a.valorEur/a.costeEur-b.valorEur/b.costeEur).slice(0,5);
